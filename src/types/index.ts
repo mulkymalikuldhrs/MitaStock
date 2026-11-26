@@ -319,12 +319,18 @@ export type BuiltinSmallModelId =
   | 'cactus-store-qwen-micro'
   | 'smol-kasir-offline';
 
+export type LocalWebGpuModelId =
+  | 'HuggingFaceTB/SmolLM2-135M-Instruct'
+  | 'HuggingFaceTB/SmolLM2-360M-Instruct'
+  | 'onnx-community/Qwen2.5-0.5B-Instruct';
+
 export interface AIConfig {
-  provider: 'builtin-slm' | 'hybrid' | 'gemini' | 'ollama' | 'custom' | 'off';
+  provider: 'gemini' | 'local-ai' | 'hybrid' | 'builtin-slm' | 'ollama' | 'custom' | 'off';
   baseUrl: string; // default Built-in/Gemini: '', Ollama: 'http://localhost:11434/v1', Custom: 'https://api.openai.com/v1'
   apiKey?: string; // Optional untuk 3rd party provider
-  model: string;   // default Built-in: 'cactus-needle-nano-v1', Gemini: 'gemini-4-hydrogen', Ollama: 'qwen2.5:0.5b'
+  model: string;   // default Built-in: 'cactus-needle-nano-v1', Gemini: 'gemini-4-hydrogen', Local AI: 'HuggingFaceTB/SmolLM2-135M-Instruct'
   builtinModel?: BuiltinSmallModelId;
+  localWebGpuModel?: LocalWebGpuModelId | string;
   preferLocalForRoutine?: boolean; // Hemat billing: tugas rutin diproses lokal tanpa kuota cloud
   temperature: number;
   systemPrompt: string;
@@ -525,7 +531,8 @@ export type SyncLogTarget =
   | 'server-local'
   | 'browser-folder'
   | 'google-drive'
-  | 'google-sheets-webhook';
+  | 'google-sheets-webhook'
+  | 'offline-batch-queue';
 
 export interface SyncLogEntry {
   id: string;
@@ -540,6 +547,46 @@ export interface SyncLogEntry {
   };
   url?: string;
   timestamp: string;
+}
+
+export type OfflineQueueEntityType =
+  | 'POS_SALE'
+  | 'STOCK_MOVEMENT'
+  | 'STOCK_OPNAME'
+  | 'PURCHASE_RECEIPT'
+  | 'PRODUCT_UPSERT'
+  | 'PRODUCT_PRICE'
+  | 'PRODUCT_STATUS'
+  | 'EXPENSE_RECORD';
+
+export type OfflineQueueItemStatus = 'pending' | 'syncing' | 'synced' | 'failed';
+
+export interface OfflineQueueItem {
+  id: string;
+  idempotencyKey: string;
+  entityType: OfflineQueueEntityType;
+  summary: string;
+  payload: Record<string, any>;
+  status: OfflineQueueItemStatus;
+  attempts: number;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+  syncedAt?: string;
+}
+
+export interface OfflineQueueSnapshot {
+  supportedIndexedDb: boolean;
+  ready: boolean;
+  isFlushing: boolean;
+  pendingCount: number;
+  failedCount: number;
+  syncedCount: number;
+  totalCount: number;
+  lastFlushAt?: string;
+  lastBatchMessage?: string;
+  lastBatchError?: string;
+  items: OfflineQueueItem[];
 }
 
 export type WidgetSize = 'compact' | 'wide' | 'full';

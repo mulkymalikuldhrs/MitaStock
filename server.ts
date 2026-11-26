@@ -468,10 +468,13 @@ app.post('/api/ai/test-connection', async (req, res) => {
       return res.json({ success: true, message: 'Mode Pencarian Dasar aktif (berjalan lokal tanpa cloud AI).' });
     }
 
-    if (provider === 'builtin-slm') {
+    if (provider === 'builtin-slm' || provider === 'local-ai') {
       return res.json({
         success: true,
-        message: `Built-in Small LLM (${model || 'cactus-needle-nano-v1'}) aktif di perangkat! 100% offline & Rp 0 billing cloud.`,
+        message:
+          provider === 'local-ai'
+            ? `Mode Local AI (${model || 'SmolLM2-135M'}) berjalan lokal via WebGPU/Transformers.js di browser.`
+            : `Built-in Small LLM (${model || 'cactus-needle-nano-v1'}) aktif di perangkat! 100% offline & Rp 0 billing cloud.`,
       });
     }
 
@@ -673,8 +676,8 @@ app.post('/api/ai/triage-notifications', async (req, res) => {
     }
 
     const provider = providerConfig?.provider || 'gemini';
-    if (provider === 'off' || provider === 'builtin-slm') {
-      return res.json({ triaged: [], source: 'local', message: 'Diproses lokal oleh Built-in Small LLM (tanpa kuota cloud).' });
+    if (provider === 'off' || provider === 'builtin-slm' || provider === 'local-ai') {
+      return res.json({ triaged: [], source: 'local', message: 'Diproses lokal di perangkat (tanpa kuota cloud).' });
     }
 
     const triagePrompt = `Kamu adalah sistem triage operasional otonom untuk toko "${storeName}".
@@ -1311,7 +1314,7 @@ app.post('/api/mcp/call', async (req, res) => {
 
 // --- 11. LOCAL ORGANIZED WORKSPACE DB FOLDER (./mitastock_workspace_db) ---
 async function readWorkspaceFolderStatus() {
-  const subdirs = ['store', 'agents', 'agents/scripts', 'spreadsheets'];
+  const subdirs = ['store', 'agents', 'agents/scripts', 'spreadsheets', 'sync_batches'];
   const folders: Record<string, { name: string; bytes: number; modifiedAt: string }[]> = {};
   let totalFiles = 0;
   let totalBytes = 0;
@@ -1363,6 +1366,60 @@ async function readWorkspaceFolderStatus() {
   };
 }
 
+async function writeWorkspaceDumpToDisk(dump: any) {
+  const storeDir = path.join(WORKSPACE_DB_DIR, 'store');
+  const agentsDir = path.join(WORKSPACE_DB_DIR, 'agents');
+  const scriptsDir = path.join(agentsDir, 'scripts');
+  const sheetsDir = path.join(WORKSPACE_DB_DIR, 'spreadsheets');
+
+  await Promise.all([
+    fs.mkdir(storeDir, { recursive: true }),
+    fs.mkdir(scriptsDir, { recursive: true }),
+    fs.mkdir(sheetsDir, { recursive: true }),
+  ]);
+
+  const writes: Promise<void>[] = [
+    fs.writeFile(path.join(WORKSPACE_DB_DIR, 'mitastock_full_dump.json'), JSON.stringify(dump, null, 2)),
+    fs.writeFile(path.join(storeDir, 'products.json'), JSON.stringify(dump.products || [], null, 2)),
+    fs.writeFile(path.join(storeDir, 'categories_and_units.json'), JSON.stringify({ categories: dump.categories || [], units: dump.units || [] }, null, 2)),
+    fs.writeFile(path.join(storeDir, 'sales.json'), JSON.stringify(dump.sales || [], null, 2)),
+    fs.writeFile(path.join(storeDir, 'purchases.json'), JSON.stringify(dump.purchases || [], null, 2)),
+    fs.writeFile(path.join(storeDir, 'stock_movements.json'), JSON.stringify(dump.stockMovements || [], null, 2)),
+    fs.writeFile(path.join(storeDir, 'expenses.json'), JSON.stringify(dump.expenses || [], null, 2)),
+    fs.writeFile(path.join(storeDir, 'suppliers_and_customers.json'), JSON.stringify({ suppliers: dump.suppliers || [], customers: dump.customers || [] }, null, 2)),
+    fs.writeFile(path.join(storeDir, 'settings.json'), JSON.stringify(dump.appSettings || {}, null, 2)),
+    fs.writeFile(path.join(agentsDir, 'memories.json'), JSON.stringify(dump.agentMemories || [], null, 2)),
+    fs.writeFile(path.join(agentsDir, 'agent_facts.json'), JSON.stringify(dump.agentFacts || [], null, 2)),
+    fs.writeFile(path.join(agentsDir, 'agent_skills.json'), JSON.stringify(dump.agentSkills || [], null, 2)),
+    fs.writeFile(path.join(agentsDir, 'habit_and_context.json'), JSON.stringify({ habitProfile: dump.habitProfile || null, contextCheckpoint: dump.contextCheckpoint || null, weatherSnapshot: dump.weatherSnapshot || null }, null, 2)),
+    fs.writeFile(path.join(agentsDir, 'mcp_servers.json'), JSON.stringify(dump.mcpServers || [], null, 2)),
+    fs.writeFile(path.join(agentsDir, 'cron_jobs.json'), JSON.stringify(dump.cronJobs || [], null, 2)),
+    fs.writeFile(path.join(agentsDir, 'restock_tasks.json'), JSON.stringify(dump.tasks || [], null, 2)),
+  ];
+
+  const scripts = Array.isArray(dump.agentScripts) ? dump.agentScripts : [];
+  for (const sc of scripts) {
+    const safeFile = String(sc.name || sc.id || 'script').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase() + '.js';
+    writes.push(
+      fs.writeFile(
+        path.join(scriptsDir, safeFile),
+        `// ${sc.name}\n// ${sc.description || ''}\n\n${sc.code || ''}\n`
+      )
+    );
+  }
+
+  const csvHeader = 'ID,SKU,Nama_Produk,Satuan,HPP,Harga_Jual,Stok,Batas_Min,Status';
+  const csvRows = (dump.products || []).map((p: any) =>
+    [p.id, p.sku, `"${String(p.name || '').replace(/"/g, '""')}"`, p.unit, p.costPrice, p.sellingPrice, p.currentStock, p.minStockThreshold, p.status].join(',')
+  );
+  writes.push(
+    fs.writeFile(path.join(sheetsDir, 'MitaStock_Products_Snapshot.csv'), [csvHeader, ...csvRows].join('\n'))
+  );
+
+  await Promise.all(writes);
+  return readWorkspaceFolderStatus();
+}
+
 app.post('/api/workspace/local-sync', async (req, res) => {
   try {
     const { dump } = req.body || {};
@@ -1370,56 +1427,7 @@ app.post('/api/workspace/local-sync', async (req, res) => {
       return res.status(400).json({ error: 'Snapshot database tidak valid.' });
     }
 
-    const storeDir = path.join(WORKSPACE_DB_DIR, 'store');
-    const agentsDir = path.join(WORKSPACE_DB_DIR, 'agents');
-    const scriptsDir = path.join(agentsDir, 'scripts');
-    const sheetsDir = path.join(WORKSPACE_DB_DIR, 'spreadsheets');
-
-    await Promise.all([
-      fs.mkdir(storeDir, { recursive: true }),
-      fs.mkdir(scriptsDir, { recursive: true }),
-      fs.mkdir(sheetsDir, { recursive: true }),
-    ]);
-
-    const writes: Promise<void>[] = [
-      fs.writeFile(path.join(WORKSPACE_DB_DIR, 'mitastock_full_dump.json'), JSON.stringify(dump, null, 2)),
-      fs.writeFile(path.join(storeDir, 'products.json'), JSON.stringify(dump.products || [], null, 2)),
-      fs.writeFile(path.join(storeDir, 'categories_and_units.json'), JSON.stringify({ categories: dump.categories || [], units: dump.units || [] }, null, 2)),
-      fs.writeFile(path.join(storeDir, 'sales.json'), JSON.stringify(dump.sales || [], null, 2)),
-      fs.writeFile(path.join(storeDir, 'purchases.json'), JSON.stringify(dump.purchases || [], null, 2)),
-      fs.writeFile(path.join(storeDir, 'stock_movements.json'), JSON.stringify(dump.stockMovements || [], null, 2)),
-      fs.writeFile(path.join(storeDir, 'suppliers_and_customers.json'), JSON.stringify({ suppliers: dump.suppliers || [], customers: dump.customers || [] }, null, 2)),
-      fs.writeFile(path.join(storeDir, 'settings.json'), JSON.stringify(dump.appSettings || {}, null, 2)),
-      fs.writeFile(path.join(agentsDir, 'memories.json'), JSON.stringify(dump.agentMemories || [], null, 2)),
-      fs.writeFile(path.join(agentsDir, 'agent_facts.json'), JSON.stringify(dump.agentFacts || [], null, 2)),
-      fs.writeFile(path.join(agentsDir, 'agent_skills.json'), JSON.stringify(dump.agentSkills || [], null, 2)),
-      fs.writeFile(path.join(agentsDir, 'habit_and_context.json'), JSON.stringify({ habitProfile: dump.habitProfile || null, contextCheckpoint: dump.contextCheckpoint || null, weatherSnapshot: dump.weatherSnapshot || null }, null, 2)),
-      fs.writeFile(path.join(agentsDir, 'mcp_servers.json'), JSON.stringify(dump.mcpServers || [], null, 2)),
-      fs.writeFile(path.join(agentsDir, 'cron_jobs.json'), JSON.stringify(dump.cronJobs || [], null, 2)),
-      fs.writeFile(path.join(agentsDir, 'restock_tasks.json'), JSON.stringify(dump.tasks || [], null, 2)),
-    ];
-
-    const scripts = Array.isArray(dump.agentScripts) ? dump.agentScripts : [];
-    for (const sc of scripts) {
-      const safeFile = String(sc.name || sc.id || 'script').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase() + '.js';
-      writes.push(
-        fs.writeFile(
-          path.join(scriptsDir, safeFile),
-          `// ${sc.name}\n// ${sc.description || ''}\n\n${sc.code || ''}\n`
-        )
-      );
-    }
-
-    const csvHeader = 'ID,SKU,Nama_Produk,Satuan,HPP,Harga_Jual,Stok,Batas_Min,Status';
-    const csvRows = (dump.products || []).map((p: any) =>
-      [p.id, p.sku, `"${String(p.name || '').replace(/"/g, '""')}"`, p.unit, p.costPrice, p.sellingPrice, p.currentStock, p.minStockThreshold, p.status].join(',')
-    );
-    writes.push(
-      fs.writeFile(path.join(sheetsDir, 'MitaStock_Products_Snapshot.csv'), [csvHeader, ...csvRows].join('\n'))
-    );
-
-    await Promise.all(writes);
-    const status = await readWorkspaceFolderStatus();
+    const status = await writeWorkspaceDumpToDisk(dump);
     return res.json({
       success: true,
       status,
@@ -1446,6 +1454,244 @@ app.get('/api/workspace/local-restore', async (_req, res) => {
     return res.json({ success: true, dump: JSON.parse(raw) });
   } catch {
     return res.status(404).json({ error: 'Arsip folder lokal belum tersedia.' });
+  }
+});
+
+// --- 11b. IDEMPOTENT OFFLINE QUEUE BATCH SYNC ---
+const ALLOWED_BATCH_ENTITY_TYPES = new Set([
+  'POS_SALE',
+  'STOCK_MOVEMENT',
+  'STOCK_OPNAME',
+  'PURCHASE_RECEIPT',
+  'PRODUCT_UPSERT',
+  'PRODUCT_PRICE',
+  'PRODUCT_STATUS',
+  'EXPENSE_RECORD',
+]);
+
+async function readJsonArraySafe(filePath: string): Promise<any[]> {
+  try {
+    const raw = await fs.readFile(filePath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+app.post('/api/sync/batch', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const items = body.items;
+    const batchId =
+      typeof body.batchId === 'string' && body.batchId.trim()
+        ? body.batchId.trim().slice(0, 120)
+        : `batch-${Date.now()}`;
+
+    if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
+      return res.status(400).json({
+        error: 'Payload items harus berupa array berisi 1 sampai 100 item antrean.',
+      });
+    }
+
+    const storeDir = path.join(WORKSPACE_DB_DIR, 'store');
+    const batchDir = path.join(WORKSPACE_DB_DIR, 'sync_batches');
+    await Promise.all([
+      fs.mkdir(storeDir, { recursive: true }),
+      fs.mkdir(batchDir, { recursive: true }),
+    ]);
+
+    const keysPath = path.join(batchDir, 'processed_keys.json');
+    const historyPath = path.join(batchDir, 'batch_history.json');
+
+    const processedKeysList: string[] = (await readJsonArraySafe(keysPath)).map((k) => String(k));
+    const processedKeySet = new Set<string>(processedKeysList);
+    const batchHistory: any[] = await readJsonArraySafe(historyPath);
+
+    let productsList = await readJsonArraySafe(path.join(storeDir, 'products.json'));
+    let salesList = await readJsonArraySafe(path.join(storeDir, 'sales.json'));
+    let purchasesList = await readJsonArraySafe(path.join(storeDir, 'purchases.json'));
+    let movementsList = await readJsonArraySafe(path.join(storeDir, 'stock_movements.json'));
+    let expensesList = await readJsonArraySafe(path.join(storeDir, 'expenses.json'));
+
+    let processedCount = 0;
+    let duplicateCount = 0;
+    let skippedCount = 0;
+    const processedItemIds: string[] = [];
+
+    for (const rawItem of items) {
+      if (!rawItem || typeof rawItem !== 'object') {
+        skippedCount++;
+        continue;
+      }
+      const itemId = String(rawItem.id || '').trim().slice(0, 120);
+      const idempotencyKey = String(rawItem.idempotencyKey || itemId).trim().slice(0, 160);
+      const entityType = String(rawItem.entityType || '').trim();
+      const payload = rawItem.payload && typeof rawItem.payload === 'object' ? rawItem.payload : null;
+
+      if (!itemId || !idempotencyKey || !ALLOWED_BATCH_ENTITY_TYPES.has(entityType) || !payload) {
+        skippedCount++;
+        continue;
+      }
+
+      if (processedKeySet.has(idempotencyKey)) {
+        duplicateCount++;
+        processedItemIds.push(itemId);
+        continue;
+      }
+
+      if (entityType === 'POS_SALE') {
+        if (payload.sale && payload.sale.id && !salesList.some((s) => s.id === payload.sale.id)) {
+          salesList.unshift(payload.sale);
+        }
+        if (Array.isArray(payload.movements)) {
+          for (const mv of payload.movements) {
+            if (mv?.id && !movementsList.some((m) => m.id === mv.id)) {
+              movementsList.unshift(mv);
+            }
+            if (mv?.productId && typeof mv.balanceAfter === 'number') {
+              const pIdx = productsList.findIndex((p) => p.id === mv.productId);
+              if (pIdx !== -1) {
+                productsList[pIdx] = {
+                  ...productsList[pIdx],
+                  currentStock: mv.balanceAfter,
+                  updatedAt: mv.timestamp || new Date().toISOString(),
+                };
+              }
+            }
+          }
+        }
+      } else if (entityType === 'PURCHASE_RECEIPT') {
+        if (payload.purchase && payload.purchase.id && !purchasesList.some((p) => p.id === payload.purchase.id)) {
+          purchasesList.unshift(payload.purchase);
+        }
+        if (Array.isArray(payload.movements)) {
+          for (const mv of payload.movements) {
+            if (mv?.id && !movementsList.some((m) => m.id === mv.id)) {
+              movementsList.unshift(mv);
+            }
+          }
+        }
+        if (Array.isArray(payload.products)) {
+          for (const prod of payload.products) {
+            if (!prod?.id) continue;
+            const pIdx = productsList.findIndex((p) => p.id === prod.id);
+            if (pIdx !== -1) productsList[pIdx] = prod;
+            else productsList.unshift(prod);
+          }
+        }
+      } else if (entityType === 'STOCK_MOVEMENT' || entityType === 'STOCK_OPNAME') {
+        const mv = payload.movement;
+        if (mv?.id && !movementsList.some((m) => m.id === mv.id)) {
+          movementsList.unshift(mv);
+        }
+        if (mv?.productId && typeof mv.balanceAfter === 'number') {
+          const pIdx = productsList.findIndex((p) => p.id === mv.productId);
+          if (pIdx !== -1) {
+            productsList[pIdx] = {
+              ...productsList[pIdx],
+              currentStock: mv.balanceAfter,
+              updatedAt: mv.timestamp || new Date().toISOString(),
+            };
+          }
+        }
+      } else if (entityType === 'PRODUCT_UPSERT') {
+        const prod = payload.product;
+        if (prod?.id) {
+          const pIdx = productsList.findIndex((p) => p.id === prod.id);
+          if (pIdx !== -1) productsList[pIdx] = prod;
+          else productsList.unshift(prod);
+        }
+        if (payload.movement?.id && !movementsList.some((m) => m.id === payload.movement.id)) {
+          movementsList.unshift(payload.movement);
+        }
+      } else if (entityType === 'PRODUCT_PRICE' && payload.productId) {
+        const pIdx = productsList.findIndex((p) => p.id === payload.productId);
+        if (pIdx !== -1 && typeof payload.sellingPrice === 'number') {
+          productsList[pIdx] = {
+            ...productsList[pIdx],
+            sellingPrice: payload.sellingPrice,
+            updatedAt: payload.updatedAt || new Date().toISOString(),
+          };
+        }
+      } else if (entityType === 'PRODUCT_STATUS' && payload.productId) {
+        const pIdx = productsList.findIndex((p) => p.id === payload.productId);
+        if (pIdx !== -1 && (payload.status === 'active' || payload.status === 'archived')) {
+          productsList[pIdx] = {
+            ...productsList[pIdx],
+            status: payload.status,
+            updatedAt: payload.updatedAt || new Date().toISOString(),
+          };
+        }
+      } else if (entityType === 'EXPENSE_RECORD' && payload.expense?.id) {
+        if (!expensesList.some((e) => e.id === payload.expense.id)) {
+          expensesList.unshift(payload.expense);
+        }
+      }
+
+      processedKeySet.add(idempotencyKey);
+      processedKeysList.push(idempotencyKey);
+      processedItemIds.push(itemId);
+      processedCount++;
+    }
+
+    const serverSyncedAt = new Date().toISOString();
+    const boundedKeys = processedKeysList.slice(-2000);
+    batchHistory.unshift({
+      batchId,
+      receivedCount: items.length,
+      processedCount,
+      duplicateCount,
+      skippedCount,
+      clientTimestamp: typeof body.clientTimestamp === 'string' ? body.clientTimestamp : null,
+      serverSyncedAt,
+    });
+    if (batchHistory.length > 100) batchHistory.length = 100;
+
+    // Persist store deltas + batch logs
+    await Promise.all([
+      fs.writeFile(path.join(storeDir, 'products.json'), JSON.stringify(productsList, null, 2)),
+      fs.writeFile(path.join(storeDir, 'sales.json'), JSON.stringify(salesList, null, 2)),
+      fs.writeFile(path.join(storeDir, 'purchases.json'), JSON.stringify(purchasesList, null, 2)),
+      fs.writeFile(path.join(storeDir, 'stock_movements.json'), JSON.stringify(movementsList, null, 2)),
+      fs.writeFile(path.join(storeDir, 'expenses.json'), JSON.stringify(expensesList, null, 2)),
+      fs.writeFile(keysPath, JSON.stringify(boundedKeys, null, 2)),
+      fs.writeFile(historyPath, JSON.stringify(batchHistory, null, 2)),
+    ]);
+
+    let workspaceStatus: any = undefined;
+    if (body.dump && typeof body.dump === 'object' && Array.isArray(body.dump.products)) {
+      workspaceStatus = await writeWorkspaceDumpToDisk(body.dump);
+    }
+
+    return res.json({
+      success: true,
+      batchId,
+      processedCount,
+      duplicateCount,
+      skippedCount,
+      processedItemIds,
+      serverSyncedAt,
+      ...(workspaceStatus ? { workspaceStatus } : {}),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Gagal memproses batch sinkronisasi.' });
+  }
+});
+
+app.get('/api/sync/batch-status', async (_req, res) => {
+  try {
+    const batchDir = path.join(WORKSPACE_DB_DIR, 'sync_batches');
+    const history = await readJsonArraySafe(path.join(batchDir, 'batch_history.json'));
+    const keys = await readJsonArraySafe(path.join(batchDir, 'processed_keys.json'));
+    return res.json({
+      totalBatches: history.length,
+      totalProcessedKeys: keys.length,
+      lastBatchAt: history[0]?.serverSyncedAt || null,
+      recentBatches: history.slice(0, 10),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Gagal membaca status batch sinkronisasi.' });
   }
 });
 
@@ -2015,8 +2261,8 @@ app.post('/api/ai/agent-harness', async (req, res) => {
     }
 
     const provider = providerConfig?.provider || 'gemini';
-    if (provider === 'off' || provider === 'builtin-slm' || providerConfig?.enabled === false) {
-      return res.json({ providerOff: true, source: 'builtin-slm' });
+    if (provider === 'off' || provider === 'builtin-slm' || provider === 'local-ai' || providerConfig?.enabled === false) {
+      return res.json({ providerOff: true, source: provider === 'local-ai' ? 'local-ai' : 'builtin-slm' });
     }
 
     const ecoBlock = ecosystemContext
@@ -2106,7 +2352,7 @@ Gunakan bahasa Indonesia yang jelas, ramah, akurat, dan siap pakai pemilik toko/
             ],
             temperature: Number(providerConfig?.temperature ?? 0.2),
           }),
-          signal: AbortSignal.timeout(22000),
+          signal: AbortSignal.timeout(12000),
         });
         if (!customRes.ok) {
           const errBody = await customRes.text().catch(() => '');
@@ -2221,11 +2467,16 @@ Gunakan bahasa Indonesia yang jelas, ramah, akurat, dan siap pakai pemilik toko/
       });
     };
 
+    const harnessDeadline = Date.now() + 15000;
+
     const callWithModelFallback = async (allowTools: boolean) => {
+      const remainingPrimary = Math.min(9000, Math.max(2500, harnessDeadline - Date.now()));
       try {
         return await Promise.race([
           runModelTurn(usedModel, allowTools, needsWebSearch),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout (25s)')), 25000)),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Gemini timeout (9s)')), remainingPrimary)
+          ),
         ]);
       } catch (primaryErr: any) {
         const parsedPrimary = parseGeminiError(primaryErr);
@@ -2233,12 +2484,15 @@ Gunakan bahasa Indonesia yang jelas, ramah, akurat, dan siap pakai pemilik toko/
         if (parsedPrimary.code === 'QUOTA_EXCEEDED' || parsedPrimary.code === 'API_KEY_INVALID') {
           throw primaryErr;
         }
-        if (usedModel === 'gemini-4-hydrogen') {
+        const remainingFallback = Math.min(6000, Math.max(2000, harnessDeadline - Date.now()));
+        if (usedModel === 'gemini-4-hydrogen' && remainingFallback >= 2000) {
           console.warn('Primary gemini-4-hydrogen retry with gemini-3.1-flash-lite:', parsedPrimary.message);
           usedModel = 'gemini-3.1-flash-lite';
           return await Promise.race([
             runModelTurn('gemini-3.1-flash-lite', allowTools, false),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini flash-lite timeout (20s)')), 20000)),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Gemini flash-lite timeout')), remainingFallback)
+            ),
           ]);
         }
         throw primaryErr;
@@ -2246,6 +2500,9 @@ Gunakan bahasa Indonesia yang jelas, ramah, akurat, dan siap pakai pemilik toko/
     };
 
     for (let turn = 0; turn < 4; turn++) {
+      if (turn > 0 && Date.now() >= harnessDeadline - 1800) {
+        break;
+      }
       const response = await callWithModelFallback(true);
 
       const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];

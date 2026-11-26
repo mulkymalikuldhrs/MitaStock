@@ -322,17 +322,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="glass-card p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-            <LineChart className="w-4 h-4" />
-            <span>Studio Grafik &amp; Komparasi Toko</span>
-          </div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight mt-0.5">
-            Analisis Penjualan, Barang &amp; Periode
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Grafik &amp; Analitik
           </h1>
-          <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-            Bandingkan performa barang ke barang atau periode ke periode, lalu pasang jadi widget di Beranda kalau perlu.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Pantau tren omzet, bandingkan performa barang, atau ukur pertumbuhan periode.
           </p>
         </div>
 
@@ -354,7 +350,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
                   feedbackAudio.playTap();
                   setMode(tab.id);
                 }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   active ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
                 }`}
               >
@@ -438,20 +434,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
           </div>
 
           {/* Summary Gauges */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="skeuo-well p-3.5 rounded-xl">
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-slate-800/70 border border-slate-200/70 dark:border-slate-800/70 rounded-xl">
+            <div className="p-3.5">
               <div className="text-[11px] text-slate-500">Total Omzet Periode</div>
               <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
                 Rp {trendSummary.totalRev.toLocaleString('id-ID')}
               </div>
             </div>
-            <div className="skeuo-well p-3.5 rounded-xl">
+            <div className="p-3.5">
               <div className="text-[11px] text-slate-500">Total Laba Kotor</div>
               <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
                 +Rp {trendSummary.totalProfit.toLocaleString('id-ID')}
               </div>
             </div>
-            <div className="skeuo-well p-3.5 rounded-xl">
+            <div className="p-3.5">
               <div className="text-[11px] text-slate-500">Margin Rata-rata &amp; Struk</div>
               <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
                 {trendSummary.marginPct}% · {trendSummary.totalOrders} struk
@@ -731,8 +727,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
           </div>
 
           {/* Delta KPI Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            <div className="skeuo-well p-4 rounded-xl space-y-1">
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200/70 dark:divide-slate-800/70 border border-slate-200/70 dark:border-slate-800/70 rounded-xl">
+            <div className="p-4 space-y-1">
               <div className="text-xs text-slate-500 font-medium">{periodComparison.current.label}</div>
               <div className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                 Rp {periodComparison.current.revenue.toLocaleString('id-ID')}
@@ -742,7 +738,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
               </div>
             </div>
 
-            <div className="skeuo-well p-4 rounded-xl space-y-1">
+            <div className="p-4 space-y-1">
               <div className="text-xs text-slate-500 font-medium">{periodComparison.previous.label}</div>
               <div className="text-xl font-bold font-mono tabular-nums text-slate-700 dark:text-slate-200">
                 Rp {periodComparison.previous.revenue.toLocaleString('id-ID')}
@@ -752,7 +748,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
               </div>
             </div>
 
-            <div className="skeuo-well p-4 rounded-xl space-y-1">
+            <div className="p-4 space-y-1">
               <div className="text-xs text-slate-500 font-medium">Perubahan Pertumbuhan</div>
               <div
                 className={`text-xl font-bold font-mono tabular-nums flex items-center gap-1.5 ${

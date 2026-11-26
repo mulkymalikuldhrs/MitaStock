@@ -267,6 +267,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
 
       if (
         provider === 'builtin-slm' ||
+        provider === 'local-ai' ||
         provider === 'hybrid' ||
         provider === 'off' ||
         settings.aiConfig?.preferLocalForRoutine !== false ||
@@ -404,10 +405,10 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               </div>
               <div>
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm tracking-tight">
-                  Kabar & Asisten Notifikasi Toko
+                  Kabar Toko
                 </h3>
                 <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {unreadCount} baru · {criticalCount} perlu segera · {actionableCount} bisa langsung jalan
+                  {unreadCount} baru · {criticalCount} mendesak · {actionableCount} aksi siap
                 </p>
               </div>
             </div>
@@ -418,7 +419,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                   type="button"
                   onClick={handleMarkAllRead}
                   title="Tandai semua sudah dibaca"
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="p-2 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <Check className="w-4 h-4" />
                 </button>
@@ -428,7 +429,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                   type="button"
                   onClick={handleClearAll}
                   title="Bersihkan catatan notifikasi"
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -437,7 +438,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 type="button"
                 onClick={onClose}
                 title="Tutup panel"
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -446,7 +447,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
 
           {/* Ecosystem Context: Greeting, Weather, Timestamp Continuity & Habit Baseline */}
           {ecosystemContext && (
-            <div className="skeuo-well px-3.5 py-2.5 rounded-xl text-[11px] flex flex-wrap items-center justify-between gap-2">
+            <div className="px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-800/70 text-[11px] flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 space-y-0.5">
                 <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                   <span>
@@ -462,14 +463,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate font-mono tabular-nums">
-                  Terakhir buka: {ecosystemContext.lastTab} (
-                  {ecosystemContext.hoursSinceLastInteraction < 0.05
-                    ? 'baru saja'
-                    : `${ecosystemContext.hoursSinceLastInteraction.toFixed(1)} jam lalu`}
-                  ) · Hari ini {ecosystemContext.todayActions} aktivitas
-                  {ecosystemContext.habitDropPct > 0
-                    ? ` (turun ${ecosystemContext.habitDropPct}% vs biasa)`
-                    : ''}
+                  Terakhir: {ecosystemContext.lastTab} · {ecosystemContext.todayActions} aktivitas hari ini
                 </p>
               </div>
               <button
@@ -481,7 +475,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 }
                 className="skeuo-btn-primary px-3 py-1.5 rounded-lg text-[11px] shrink-0 cursor-pointer whitespace-nowrap"
               >
-                Lanjut bareng AI
+                Tanya AI
               </button>
             </div>
           )}

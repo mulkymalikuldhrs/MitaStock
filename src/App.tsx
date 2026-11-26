@@ -23,6 +23,7 @@ import { storage } from './core/storage';
 import { useTheme } from './core/useTheme';
 import { updateBrowserFavicon } from './core/imageProcessor';
 import { agentHarness } from './core/agentHarness';
+import { localTransformersLlm } from './core/localTransformersLlm';
 import { habitEngine } from './core/habitEngine';
 import { ExportEngine } from './core/export';
 import { feedbackAudio } from './core/feedbackAudio';
@@ -35,8 +36,9 @@ import {
   syncToGoogleDriveAndSheets,
   syncToServerLocalFolder,
 } from './core/googleWorkspaceSync';
-import { EcosystemContextCheckpoint, StoreNotification } from './types';
-import { CloudUpload, WifiOff } from 'lucide-react';
+import { offlineSyncQueue } from './core/offlineSyncQueue';
+import { EcosystemContextCheckpoint, OfflineQueueSnapshot, StoreNotification } from './types';
+import { CloudUpload, Database, RefreshCw, WifiOff } from 'lucide-react';
 
 const TAB_LABELS: Record<ActiveTab, string> = {
   dashboard: 'Beranda Toko',
@@ -74,8 +76,11 @@ export default function App() {
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const syncDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Online / Offline status
+  // Online / Offline status & IndexedDB Offline Queue
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [queueSnapshot, setQueueSnapshot] = useState<OfflineQueueSnapshot>(() =>
+    offlineSyncQueue.getSnapshot()
+  );
 
   // Habit, Greeting & Weather context
   const [ecoContext, setEcoContext] = useState<EcosystemContextCheckpoint>(() =>
@@ -187,7 +192,56 @@ export default function App() {
       }
     });
 
+    // Configure IndexedDB Offline Sync Queue & auto-flush pending batches when online & stable
+    offlineSyncQueue.configure({
+      getDump: () => storage.exportFullDump(),
+      onBatchCompleted: (result) => {
+        if (result.syncedCount > 0 || result.failedCount > 0) {
+          storage.addSyncLog({
+            target: 'offline-batch-queue',
+            status: result.ok ? 'success' : 'error',
+            summary: result.message,
+            details: `Diproses: ${result.syncedCount} · Duplikat aman: ${result.duplicateCount} · Gagal: ${result.failedCount}`,
+          });
+          if (result.ok && result.syncedCount > 0) {
+            storage.updateWorkspaceSync({
+              lastLocalSyncAt: new Date().toISOString(),
+              lastSyncStatus: 'synced',
+            });
+            feedbackAudio.playExportDone();
+          }
+          setRefreshTrigger((prev) => prev + 1);
+          setNotifications(storage.getNotifications());
+        }
+      },
+    });
+
+    const unsubQueue = offlineSyncQueue.subscribe(() => {
+      setQueueSnapshot(offlineSyncQueue.getSnapshot());
+    });
+
+    void offlineSyncQueue.init().then(() => {
+      const snap = offlineSyncQueue.getSnapshot();
+      setQueueSnapshot(snap);
+      if (offlineSyncQueue.isDeviceOnline() && snap.pendingCount + snap.failedCount > 0) {
+        void offlineSyncQueue.flushBatch({ stabilizeDelayMs: 1200 });
+      }
+    });
+
+    // Auto-download smallest adequate local AI model (SmolLM2-135M) on first open & on PWA install
+    const bootstrapTimer = setTimeout(() => {
+      void localTransformersLlm.ensureAutoBootstrapDownload('first-open');
+    }, 1500);
+
+    const handleAppInstalled = () => {
+      void localTransformersLlm.ensureAutoBootstrapDownload('app-installed');
+    };
+    window.addEventListener('appinstalled', handleAppInstalled);
+
     return () => {
+      clearTimeout(bootstrapTimer);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+      unsubQueue();
       unsubHabit();
       agentHarness.stopScheduler();
       if (syncDebounceRef.current) {
@@ -197,12 +251,17 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Online/Offline listener + Auto-Sync on Online
+  // Online/Offline listener + Auto Batch Flush on Stable Reconnect
   useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
+      void localTransformersLlm.ensureAutoBootstrapDownload('online-retry');
       const current = storage.getSettings();
       habitEngine.refreshWeather(current.city || current.qrisConfig?.city || 'Jakarta');
+
+      // Verify connection stability then flush IndexedDB offline queue in batches
+      await offlineSyncQueue.flushBatch({ stabilizeDelayMs: 1200 });
+
       if (current.workspaceSync?.autoSyncOnOnline !== false) {
         const dump = storage.exportFullDump();
         const localRes = await syncToServerLocalFolder(dump);
@@ -243,9 +302,19 @@ export default function App() {
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+
+    const queuePollTimer = setInterval(() => {
+      if (!offlineSyncQueue.isDeviceOnline()) return;
+      const snap = offlineSyncQueue.getSnapshot();
+      if (!snap.isFlushing && (snap.pendingCount > 0 || snap.failedCount > 0)) {
+        void offlineSyncQueue.flushBatch({ stabilizeDelayMs: 800 });
+      }
+    }, 30000);
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      clearInterval(queuePollTimer);
     };
   }, []);
 
@@ -413,28 +482,59 @@ export default function App() {
           isSyncingWeather={isSyncingWeather}
           unreadNotificationsCount={unreadCount}
           isOnline={isOnline}
+          pendingQueueCount={queueSnapshot.pendingCount + queueSnapshot.failedCount}
+          isBatchSyncing={queueSnapshot.isFlushing}
           weather={ecoContext.weather}
           greeting={ecoContext.greeting}
         />
 
-        {/* Offline Notice Banner (non-blocking) */}
-        {!isOnline && (
-          <div className="mx-4 lg:mx-8 mt-3 px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/70 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-100">
-            <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              Lagi offline nih—tenang aja, kasir dan catatan stok tetap jalan normal di perangkat ini dan siap disinkronkan pas online lagi.
-            </span>
+        {/* Single Calm Contextual Status Strip (Offline -> Batch Queue -> Cloud Confirm) */}
+        {!isOnline ? (
+          <div className="mx-3.5 sm:mx-5 lg:mx-8 mt-3 px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-100">
+            <div className="flex items-center gap-2">
+              <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Mode Offline — kasir &amp; stok tetap berjalan normal dan disimpan di antrean lokal.
+              </span>
+            </div>
+            {queueSnapshot.pendingCount + queueSnapshot.failedCount > 0 && (
+              <span className="font-mono font-semibold text-[11px] inline-flex items-center gap-1 shrink-0 tabular-nums">
+                <Database className="w-3 h-3" />
+                <span>{queueSnapshot.pendingCount + queueSnapshot.failedCount} menunggu sync</span>
+              </span>
+            )}
           </div>
-        )}
-
-        {/* Non-blocking Confirmation Banner for Google Drive Cloud Sync when changes occur online */}
-        {pendingCloudConfirmBanner && isOnline && getGoogleAccessToken() && (
-          <div className="mx-4 lg:mx-8 mt-3 px-4 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+        ) : queueSnapshot.isFlushing ||
+          queueSnapshot.pendingCount > 0 ||
+          queueSnapshot.failedCount > 0 ? (
+          <div className="mx-3.5 sm:mx-5 lg:mx-8 mt-3 px-4 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800/70 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-900 dark:text-sky-100">
+            <div className="flex items-center gap-2">
+              <RefreshCw
+                className={`w-4 h-4 text-sky-600 shrink-0 ${
+                  queueSnapshot.isFlushing ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {queueSnapshot.isFlushing
+                  ? `Menyinkronkan ${queueSnapshot.pendingCount + queueSnapshot.failedCount} perubahan offline ke server...`
+                  : `${queueSnapshot.pendingCount + queueSnapshot.failedCount} perubahan offline siap dikirim ke server.`}
+              </span>
+            </div>
+            {!queueSnapshot.isFlushing && (
+              <button
+                type="button"
+                onClick={() => void offlineSyncQueue.retryFailedNow()}
+                className="skeuo-btn-primary px-3 py-1 rounded-lg text-[11px] cursor-pointer"
+              >
+                Sync Sekarang
+              </button>
+            )}
+          </div>
+        ) : pendingCloudConfirmBanner && getGoogleAccessToken() ? (
+          <div className="mx-3.5 sm:mx-5 lg:mx-8 mt-3 px-4 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-100">
               <CloudUpload className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                Ada data baru nih—mau sekalian disimpan rapi ke Google Drive &amp; Sheets kamu?
-              </span>
+              <span>Simpan perubahan terbaru ke Google Drive &amp; Sheets?</span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -442,21 +542,21 @@ export default function App() {
                 onClick={handleRequestCloudSyncConfirm}
                 className="skeuo-btn-primary px-3 py-1 rounded-lg cursor-pointer"
               >
-                Tinjau &amp; Simpan ke Cloud
+                Tinjau &amp; Simpan
               </button>
               <button
                 type="button"
                 onClick={() => setPendingCloudConfirmBanner(false)}
                 className="skeuo-btn-secondary px-2.5 py-1 rounded-lg cursor-pointer"
               >
-                Nanti aja
+                Nanti
               </button>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Viewport Content with bottom dock clearance */}
-        <main className="flex-1 p-4 lg:p-8 pb-28 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-5 lg:p-7 pb-28 max-w-7xl w-full mx-auto">
           {activeTab === 'dashboard' && (
             <DashboardView
               onNavigate={(tab) => handleSelectTab(tab as ActiveTab)}

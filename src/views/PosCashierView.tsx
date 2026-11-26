@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ShoppingCart,
   Search,
@@ -19,6 +19,7 @@ import {
   X,
   Tag,
   Scan,
+  Database,
 } from 'lucide-react';
 import { storage } from '../core/storage';
 import { useTheme } from '../core/useTheme';
@@ -28,6 +29,7 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { DynamicQRISModal } from '../components/DynamicQRISModal';
 import { ProductThumbnail } from '../components/ProductThumbnail';
 import { feedbackAudio } from '../core/feedbackAudio';
+import { offlineSyncQueue } from '../core/offlineSyncQueue';
 
 interface PosCashierViewProps {
   onSaleCompleted: () => void;
@@ -56,6 +58,22 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
   const [isQRISModalOpen, setIsQRISModalOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(offlineSyncQueue.isDeviceOnline());
+  const [offlineSavedNotice, setOfflineSavedNotice] = useState('');
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      setOfflineSavedNotice('');
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Filter products for POS
   const filteredProducts = useMemo(() => {
@@ -189,6 +207,13 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
     feedbackAudio.playSaleSuccess();
     setLastCompletedSale(res.sale);
     setIsReceiptOpen(true);
+    if (!offlineSyncQueue.isDeviceOnline()) {
+      setOfflineSavedNotice(
+        `Struk ${res.sale.receiptNumber} & potongan stok disimpan ke antrean IndexedDB dan otomatis dikirim batch saat online.`
+      );
+    } else {
+      setOfflineSavedNotice('');
+    }
     clearCart();
     setCustomerName('');
     onSaleCompleted();
@@ -223,8 +248,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
                     }
                   }
                 }}
-                placeholder="Cari produk kasir (nama, SKU, atau scan barcode + Enter)..."
-                className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/70 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                placeholder="Cari barang, SKU, atau scan barcode..."
+                className="w-full min-h-[42px] pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
             <button
@@ -401,6 +426,17 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
           )}
         </div>
 
+        {/* Offline IndexedDB Queue Reassurance */}
+        {(!isOnline || offlineSavedNotice) && (
+          <div className="mx-4 mt-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+            <Database className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+            <span>
+              {offlineSavedNotice ||
+                'Mode Offline: setiap transaksi kasir & pengurangan stok tersimpan aman di IndexedDB lalu di-batch sync saat koneksi kembali stabil.'}
+            </span>
+          </div>
+        )}
+
         {/* Error notification */}
         {checkoutError && (
           <div className="mx-4 mt-3 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
@@ -413,8 +449,8 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
         <div className="p-3 mx-3 my-2 rounded-xl skeuo-well overflow-y-auto max-h-[290px] divide-y divide-slate-300/60 dark:divide-slate-700/70 space-y-2 text-xs">
           {cart.length === 0 ? (
             <div className="py-10 text-center text-slate-500 dark:text-slate-400 space-y-2">
-              <ShoppingCart className="w-9 h-9 mx-auto opacity-35" />
-              <p>Klik barang di rak sebelah kiri untuk memasukkan ke keranjang kasir.</p>
+              <ShoppingCart className="w-8 h-8 mx-auto opacity-35" />
+              <p>Ketuk barang untuk mulai transaksi.</p>
             </div>
           ) : (
             cart.map((item) => (
@@ -430,23 +466,25 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
                 </div>
 
                 {/* Quantity Controls */}
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => updateQuantity(item.product.id, -1)}
-                    className="skeuo-btn-secondary w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
+                    aria-label="Kurangi jumlah"
+                    className="skeuo-btn-secondary w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
                   >
-                    <Minus className="w-3 h-3" />
+                    <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <span className="w-7 text-center font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                  <span className="w-6 text-center font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                     {item.quantity}
                   </span>
                   <button
                     type="button"
                     onClick={() => updateQuantity(item.product.id, 1)}
-                    className="skeuo-btn-secondary w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
+                    aria-label="Tambah jumlah"
+                    className="skeuo-btn-secondary w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" />
+                    <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
@@ -626,7 +664,7 @@ export const PosCashierView: React.FC<PosCashierViewProps> = ({ onSaleCompleted 
             type="button"
             onClick={handleCheckout}
             disabled={cart.length === 0}
-            className={`w-full py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 ${
+            className={`w-full min-h-[46px] py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 ${
               cart.length === 0
                 ? 'skeuo-well text-slate-400 cursor-not-allowed'
                 : 'skeuo-btn-primary cursor-pointer'

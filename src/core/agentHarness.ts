@@ -24,6 +24,8 @@ import { habitEngine } from './habitEngine';
 import { autoIdentifyProductPhoto } from './productMedia';
 import { getLocalDateKey } from './dateUtils';
 import { builtinSmallLlm } from './builtinSmallLlm';
+import { localTransformersLlm } from './localTransformersLlm';
+import { intelligentAiCache } from './intelligentAiCache';
 
 export interface ScriptExecutionResult {
   success: boolean;
@@ -72,6 +74,12 @@ export interface AutonomousTurnOutcome {
   metaPromptUpdated?: boolean;
   proposedStoreAction?: AutonomousActionProposal;
   executedStoreActionMessage?: string;
+  offlineFallbackUsed?: boolean;
+  fallbackNotice?: string;
+  activeModeLabel?: string;
+  cacheHit?: boolean;
+  cacheHitCount?: number;
+  hotProductNames?: string[];
   errorMessage?: string;
 }
 
@@ -155,8 +163,141 @@ class AgentHarnessEngine {
   private schedulerTimer: ReturnType<typeof setInterval> | null = null;
   private lastFiredMinuteKey = '';
   private listeners = new Set<() => void>();
+  private connectivityAttached = false;
+
+  constructor() {
+    this.attachConnectivityListeners();
+  }
+
+  private attachConnectivityListeners() {
+    if (this.connectivityAttached || typeof window === 'undefined') return;
+    this.connectivityAttached = true;
+    window.addEventListener('online', () => {
+      this.notify();
+    });
+    window.addEventListener('offline', () => {
+      this.notify();
+    });
+  }
+
+  public isDeviceOnline(): boolean {
+    if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+      return navigator.onLine;
+    }
+    return true;
+  }
+
+  public getActiveRouteStatus() {
+    const online = this.isDeviceOnline();
+    const aiConfig = storage.getSettings().aiConfig;
+    const configuredProvider = aiConfig?.provider || 'hybrid';
+    const preferredModel = aiConfig?.localWebGpuModel || 'HuggingFaceTB/SmolLM2-135M-Instruct';
+    const downloadedLocalModelId = localTransformersLlm.getAnyDownloadedModelId(preferredModel);
+
+    if (configuredProvider === 'off') {
+      return {
+        online,
+        configuredProvider,
+        effectiveMode: 'off' as const,
+        label: 'Mode Dasar (Non-AI)',
+        downloadedLocalModelId,
+      };
+    }
+
+    if (configuredProvider === 'local-ai') {
+      if (downloadedLocalModelId) {
+        return {
+          online,
+          configuredProvider,
+          effectiveMode: 'local-ai' as const,
+          label: `Local AI (${localTransformersLlm.getShortName(downloadedLocalModelId)})`,
+          downloadedLocalModelId,
+        };
+      }
+      if (online) {
+        return {
+          online,
+          configuredProvider,
+          effectiveMode: 'local-fallback-cloud' as const,
+          label: 'Local AI → Cloud Gemini',
+          downloadedLocalModelId: null,
+        };
+      }
+      return {
+        online,
+        configuredProvider,
+        effectiveMode: 'offline-builtin-slm' as const,
+        label: 'Local AI → Built-in SLM',
+        downloadedLocalModelId: null,
+      };
+    }
+
+    if (configuredProvider === 'builtin-slm') {
+      return {
+        online,
+        configuredProvider,
+        effectiveMode: 'offline-builtin-slm' as const,
+        label: 'Built-in SLM (Rp 0)',
+        downloadedLocalModelId,
+      };
+    }
+
+    if (
+      !online &&
+      (configuredProvider === 'gemini' ||
+        configuredProvider === 'hybrid' ||
+        configuredProvider === 'ollama' ||
+        configuredProvider === 'custom')
+    ) {
+      if (downloadedLocalModelId) {
+        return {
+          online,
+          configuredProvider,
+          effectiveMode: 'offline-local-model' as const,
+          label: `Offline · ${localTransformersLlm.getShortName(downloadedLocalModelId)}`,
+          downloadedLocalModelId,
+        };
+      }
+      return {
+        online,
+        configuredProvider,
+        effectiveMode: 'offline-builtin-slm' as const,
+        label: 'Offline · Built-in SLM',
+        downloadedLocalModelId: null,
+      };
+    }
+
+    if (configuredProvider === 'gemini') {
+      return {
+        online,
+        configuredProvider,
+        effectiveMode: 'cloud-gemini' as const,
+        label: 'Cloud AI (Gemini)',
+        downloadedLocalModelId,
+      };
+    }
+
+    if (configuredProvider === 'hybrid') {
+      return {
+        online,
+        configuredProvider,
+        effectiveMode: 'hybrid-cloud' as const,
+        label: 'Auto Hemat (Hybrid)',
+        downloadedLocalModelId,
+      };
+    }
+
+    return {
+      online,
+      configuredProvider,
+      effectiveMode: 'custom' as const,
+      label: aiConfig?.model || configuredProvider,
+      downloadedLocalModelId,
+    };
+  }
 
   public subscribe(fn: () => void): () => void {
+    this.attachConnectivityListeners();
     this.listeners.add(fn);
     return () => {
       this.listeners.delete(fn);
@@ -1149,7 +1290,70 @@ class AgentHarnessEngine {
       .join('; ');
 
     const provider = settings.aiConfig?.provider || 'hybrid';
-    const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const isDeviceOffline = !this.isDeviceOnline();
+    const preferredLocalModel =
+      settings.aiConfig?.localWebGpuModel || 'HuggingFaceTB/SmolLM2-135M-Instruct';
+    const downloadedLocalModel = localTransformersLlm.getAnyDownloadedModelId(preferredLocalModel);
+
+    // 0. Intelligent Caching Layer (jawaban instan < 5ms untuk info produk & pertanyaan umum berulang,
+    // menjaga kecepatan & akurasi baik saat offline maupun koneksi internet tersendat)
+    if (provider !== 'off') {
+      const cacheLookup = intelligentAiCache.lookupFastAnswer(userPrompt, {
+        hasScreenFrame: Boolean(options?.screenFrameBase64),
+        isOnline: !isDeviceOffline,
+      });
+      if (cacheLookup.hit && cacheLookup.entry && cacheLookup.hydratedReply) {
+        habitEngine.getCompactedEcosystemContext(true);
+        this.notify();
+        return {
+          reply: cacheLookup.hydratedReply,
+          source: `intelligent-cache:${cacheLookup.entry.originalSource}`,
+          cacheHit: true,
+          cacheHitCount: cacheLookup.entry.hitCount,
+          hotProductNames: cacheLookup.matchedProducts.map((p) => p.name),
+          activeModeLabel: 'Cache Cerdas Lokal (<5ms)',
+          toolsUsed: ['intelligent_cache', 'hot_product_index'],
+          offlineFallbackUsed: isDeviceOffline,
+        };
+      }
+    }
+
+    const baseCloudPayload = {
+      message: userPrompt,
+      history,
+      storeContext,
+      catalogSummary,
+      ecosystemContext,
+      agentSkills,
+      mcpServers,
+      agentScripts,
+      cronJobs,
+      agentFacts,
+      hiddenMetaPrompt: settings.agentMetaPrompt || '',
+      screenFrameBase64: options?.screenFrameBase64 || '',
+      contactsSummary: options?.contactsSummary || defaultContactsSummary,
+      storeSnapshot: this.getStoreSnapshot(),
+    };
+
+    const callCloudHarness = async (
+      providerConfigOverride: typeof settings.aiConfig
+    ): Promise<
+      | { ok: true; outcome: AutonomousTurnOutcome }
+      | { ok: false; reason: string; providerOff?: boolean; statusCode?: number }
+    > => {
+      return this.requestCloudHarness(
+        {
+          ...baseCloudPayload,
+          providerConfig: providerConfigOverride,
+        },
+        {
+          userPrompt,
+          todayStr,
+          hasScreenFrame: Boolean(options?.screenFrameBase64),
+        }
+      );
+    };
+
     const hybridRoute =
       provider === 'hybrid'
         ? builtinSmallLlm.evaluateHybridRoute(userPrompt, {
@@ -1161,272 +1365,92 @@ class AgentHarnessEngine {
     let shouldUseLocalEngine =
       provider === 'off' ||
       provider === 'builtin-slm' ||
+      provider === 'local-ai' ||
       isDeviceOffline ||
       Boolean(hybridRoute?.useLocal);
-    let cloudErrorNotice: string | undefined;
+    let offlineFallbackUsed =
+      isDeviceOffline &&
+      (provider === 'gemini' ||
+        provider === 'hybrid' ||
+        provider === 'ollama' ||
+        provider === 'custom');
+    let cloudFailureReason: string | undefined;
 
     if (!shouldUseLocalEngine) {
-      try {
-        const res = await fetch('/api/ai/agent-harness', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: userPrompt,
-            history,
-            storeContext,
-            catalogSummary,
-            ecosystemContext,
-            agentSkills,
-            mcpServers,
-            agentScripts,
-            cronJobs,
-            agentFacts,
-            providerConfig: settings.aiConfig,
-            hiddenMetaPrompt: settings.agentMetaPrompt || '',
-            screenFrameBase64: options?.screenFrameBase64 || '',
-            contactsSummary: options?.contactsSummary || defaultContactsSummary,
-            storeSnapshot: this.getStoreSnapshot(),
-          }),
-          signal: AbortSignal.timeout(30000),
-        });
+      const cloudRes = await callCloudHarness(settings.aiConfig);
+      if (cloudRes.ok) {
+        intelligentAiCache.storeQueryResponse(
+          userPrompt,
+          cloudRes.outcome.reply,
+          cloudRes.outcome.source,
+          { hasScreenFrame: Boolean(options?.screenFrameBase64) }
+        );
+        habitEngine.getCompactedEcosystemContext(true);
+        this.notify();
+        return cloudRes.outcome;
+      }
 
-        const data = await res.json().catch(() => ({}));
-        if (data?.providerOff) {
-          shouldUseLocalEngine = true;
-        } else if (!res.ok) {
-          const errMsg = formatClientSideApiError(data?.error, res.status);
-          if (provider === 'custom' || provider === 'ollama') {
-            return {
-              reply: `Gagal menghubungi LLM ${provider === 'ollama' ? 'Ollama' : 'Kustom'} (${errMsg}). Periksa URL, model, dan API key di Pengaturan.`,
-              source: 'error',
-              errorMessage: errMsg,
+      if (cloudRes.providerOff) {
+        shouldUseLocalEngine = true;
+      } else {
+        cloudFailureReason = cloudRes.reason;
+        // Jika Ollama/Custom LLM gagal namun perangkat masih online dan model WebGPU lokal belum tersedia,
+        // coba Cloud Gemini terlebih dahulu sebelum fallback ke Built-in Small LLM.
+        if (
+          (provider === 'ollama' || provider === 'custom') &&
+          !downloadedLocalModel &&
+          !isDeviceOffline
+        ) {
+          const geminiBackup = await callCloudHarness({
+            ...settings.aiConfig,
+            provider: 'gemini',
+            model: 'gemini-4-hydrogen',
+          });
+          if (geminiBackup.ok) {
+            const backupOutcome: AutonomousTurnOutcome = {
+              ...geminiBackup.outcome,
+              fallbackNotice: `Endpoint ${provider === 'ollama' ? 'Ollama' : 'LLM Kustom'} tidak dapat dijangkau (${cloudRes.reason}) — otomatis beralih ke Cloud AI (Gemini).`,
             };
-          }
-          cloudErrorNotice = errMsg;
-          shouldUseLocalEngine = true;
-        } else if (data?.harness) {
-          const h = data.harness;
-          const outcome: AutonomousTurnOutcome = {
-            reply: String(h.reply || ''),
-            source: data.source || 'gemini-4-hydrogen',
-            delegatedSubAgents: Array.isArray(h.delegatedSubAgents) && h.delegatedSubAgents.length > 0 ? h.delegatedSubAgents : undefined,
-            toolsUsed: Array.isArray(h.toolsUsed) && h.toolsUsed.length > 0 ? h.toolsUsed : undefined,
-            webResearchResult: h.webResearchResult || undefined,
-          };
-
-          const savedFactsList: AgentFact[] = [];
-          const deletedFactKeysList: string[] = [];
-
-          // Process new multi-turn Function Calling clientActions[]
-          const actions = Array.isArray(h.clientActions) ? h.clientActions : [];
-          for (const act of actions) {
-            const type = String(act?.type || '');
-            const args = act?.args || {};
-            const toolResult = act?.result;
-
-            if (type === 'webfetch_url' && toolResult) {
-              outcome.webFetchResult = toolResult as WebFetchResult;
-            } else if (type === 'execute_sandbox_code' && args.code) {
-              const savedScript = storage.saveAgentScript({
-                name: String(args.name || 'Skrip Otonom Agent'),
-                description: String(args.description || 'Dibuat dan dieksekusi oleh AI Agent'),
-                code: String(args.code),
-                language: 'javascript',
-                trigger: 'manual',
-                status: 'active',
-                lastRunAt: new Date().toISOString(),
-                lastOutput: toolResult?.success
-                  ? JSON.stringify(toolResult.result ?? toolResult.logs, null, 2)
-                  : undefined,
-                lastError: toolResult?.error,
-              });
-              outcome.createdScript = savedScript;
-              if (toolResult) {
-                outcome.scriptExecution = toolResult as ScriptExecutionResult;
-              }
-            } else if (type === 'invoke_mcp_tool') {
-              const contentArr = toolResult?.content;
-              const text = Array.isArray(contentArr)
-                ? contentArr.map((c: any) => c.text || JSON.stringify(c)).join('\n')
-                : JSON.stringify(toolResult, null, 2);
-              outcome.mcpCallResult = {
-                serverName: String(args.serverName || 'MitaStock Core MCP'),
-                toolName: String(args.toolName || 'tool'),
-                outputText: text,
-              };
-            } else if (type === 'manage_skill' && args.name && args.instructions) {
-              outcome.addedSkill = storage.saveAgentSkill({
-                name: String(args.name),
-                description: String(args.description || 'Skill otonom yang dipelajari Agent'),
-                triggerKeywords: Array.isArray(args.triggerKeywords) && args.triggerKeywords.length > 0
-                  ? args.triggerKeywords.map((k: any) => String(k))
-                  : String(args.name).toLowerCase().split(/\s+/).slice(0, 4),
-                instructions: String(args.instructions),
-                codeSnippet: args.codeSnippet ? String(args.codeSnippet) : undefined,
-                source: 'agent',
-                enabled: true,
-              });
-            } else if (type === 'manage_memory' && args.key) {
-              if (String(args.operation || '').toUpperCase() === 'DELETE') {
-                storage.deleteAgentFact(String(args.key));
-                deletedFactKeysList.push(String(args.key));
-              } else if (args.content) {
-                const cat = ['preference', 'supplier', 'pricing', 'operations', 'general'].includes(args.category)
-                  ? args.category
-                  : 'general';
-                const savedFact = storage.saveAgentFact({
-                  key: String(args.key),
-                  category: cat,
-                  content: String(args.content),
-                  source: 'agent',
-                });
-                savedFactsList.push(savedFact);
-              }
-            } else if (type === 'manage_cron' && args.cronExpression) {
-              const allowedTypes = [
-                'AUTONOMOUS_AUDIT',
-                'RUN_SCRIPT',
-                'CALL_MCP_TOOL',
-                'SYNC_WORKSPACE',
-                'AI_PROMPT_ROUTINE',
-              ];
-              const taskType = allowedTypes.includes(args.taskType)
-                ? (args.taskType as AgentCronJob['taskType'])
-                : 'AI_PROMPT_ROUTINE';
-              outcome.createdCron = storage.saveCronJob({
-                name: String(args.name || 'Jadwal Agen Otomatis'),
-                description: String(args.description || 'Dijadwalkan melalui instruksi AI Agent'),
-                cronExpression: String(args.cronExpression),
-                taskType,
-                prompt: String(args.prompt || userPrompt),
-                enabled: true,
-              });
-            } else if (type === 'manage_mcp_server' && args.endpointUrl) {
-              const mcpRes = await this.discoverAndSaveMcpServer({
-                name: String(args.name || 'Custom MCP Server'),
-                endpointUrl: String(args.endpointUrl),
-                authToken: args.authToken ? String(args.authToken) : undefined,
-              });
-              outcome.connectedMcp = mcpRes.server;
-            } else if (type === 'generate_report_document' && args.content) {
-              const fmt = ['markdown', 'csv', 'json', 'html'].includes(args.format) ? args.format : 'markdown';
-              outcome.reportExport = {
-                shouldGenerate: true,
-                title: String(args.title || 'Laporan MitaStock'),
-                format: fmt,
-                filename: String(args.filename || `laporan-mitastock-${todayStr}`),
-                content: String(args.content),
-              };
-            } else if (type === 'evolve_internal_meta_prompt' && args.newMetaPrompt) {
-              storage.updateAgentMetaPrompt(
-                String(args.newMetaPrompt),
-                String(args.rationale || 'Penyempurnaan otonom')
-              );
-              outcome.metaPromptUpdated = true;
-            } else if (type === 'propose_or_execute_store_action' && args.actionType && args.actionType !== 'NONE') {
-              let payload: any = {};
-              try {
-                if (typeof args.payloadJson === 'string' && args.payloadJson.trim()) {
-                  payload = JSON.parse(args.payloadJson);
-                } else if (args.payload && typeof args.payload === 'object') {
-                  payload = args.payload;
-                }
-              } catch {
-                payload = {};
-              }
-              const proposal: AutonomousActionProposal = {
-                actionType: args.actionType,
-                title: String(args.title || args.actionType),
-                summary: String(args.summary || 'Aksi toko oleh AI Agent'),
-                payload,
-                executable: true,
-              };
-              const safeAutoActions = [
-                'RUN_AUDIT',
-                'SYNC_WORKSPACE',
-                'ADD_DASHBOARD_WIDGET',
-                'TOGGLE_DASHBOARD_WIDGET',
-                'UPDATE_THEME',
-                'UPDATE_SETTINGS',
-              ];
-              if (args.autoExecute === true || safeAutoActions.includes(args.actionType)) {
-                const execRes = await this.executeStoreAction(proposal);
-                outcome.executedStoreActionMessage = execRes.message;
-              } else {
-                outcome.proposedStoreAction = proposal;
-              }
-            }
-          }
-
-          if (savedFactsList.length > 0) outcome.savedFacts = savedFactsList;
-          if (deletedFactKeysList.length > 0) outcome.deletedFactKeys = deletedFactKeysList;
-
-          // Backward compatibility for custom OpenAI-compatible JSON responses
-          if (h.metaPromptEvolution?.shouldUpdate && h.metaPromptEvolution?.newMetaPrompt) {
-            storage.updateAgentMetaPrompt(
-              String(h.metaPromptEvolution.newMetaPrompt),
-              String(h.metaPromptEvolution.rationale || 'Penyempurnaan otonom')
+            intelligentAiCache.storeQueryResponse(
+              userPrompt,
+              backupOutcome.reply,
+              backupOutcome.source,
+              { hasScreenFrame: Boolean(options?.screenFrameBase64) }
             );
-            outcome.metaPromptUpdated = true;
+            habitEngine.getCompactedEcosystemContext(true);
+            this.notify();
+            return backupOutcome;
           }
-          if (h.reportExport?.shouldGenerate && h.reportExport?.content && !outcome.reportExport) {
-            const fmt = ['markdown', 'csv', 'json', 'html'].includes(h.reportExport.format)
-              ? h.reportExport.format
-              : 'markdown';
-            outcome.reportExport = {
-              shouldGenerate: true,
-              title: h.reportExport.title || 'Laporan MitaStock',
-              format: fmt,
-              filename: h.reportExport.filename || `laporan-mitastock-${todayStr}`,
-              content: h.reportExport.content,
-            };
-          }
-          if (h.storeAction?.actionType && h.storeAction.actionType !== 'NONE' && !outcome.proposedStoreAction && !outcome.executedStoreActionMessage) {
-            let payload: any = {};
-            try {
-              if (h.storeAction.payloadJson) payload = JSON.parse(h.storeAction.payloadJson);
-            } catch {
-              payload = {};
-            }
-            outcome.proposedStoreAction = {
-              actionType: h.storeAction.actionType,
-              title: h.storeAction.title || h.storeAction.actionType,
-              summary: h.storeAction.summary || 'Usulan aksi AI Agent Harness',
-              payload,
-              executable: true,
-            };
-          }
-
-          habitEngine.getCompactedEcosystemContext(true);
-          this.notify();
-          return outcome;
         }
-      } catch (err: any) {
-        const errMsg = err?.name === 'TimeoutError'
-          ? 'Koneksi ke server AI Agent melebihi batas waktu (30 detik).'
-          : err?.message || 'Gagal menghubungi server AI Agent.';
-
-        if (provider === 'custom' || provider === 'ollama') {
-          return {
-            reply: `Maaf, terjadi gangguan saat menghubungi endpoint LLM (${errMsg}). Pastikan server aktif lalu klik Coba Lagi.`,
-            source: 'error',
-            errorMessage: errMsg,
-          };
-        }
-
-        cloudErrorNotice = errMsg;
+        offlineFallbackUsed = true;
         shouldUseLocalEngine = true;
       }
     }
 
-    // Deterministic Local Store Autonomous Engine (used in Offline Mode or alongside Cloud Error Banner)
+    // Deterministic Local Store Autonomous Engine (used in Offline Fallback, Local AI Mode, or Hybrid Local Routing)
     const lower = userPrompt.toLowerCase();
     const urlMatch = userPrompt.match(/https?:\/\/[^\s]+/i);
 
+    const resolvedFallbackNotice = offlineFallbackUsed
+      ? downloadedLocalModel
+        ? isDeviceOffline
+          ? `Perangkat sedang offline — otomatis beralih ke model lokal (${localTransformersLlm.getShortName(downloadedLocalModel)}). Akan otomatis kembali ke Cloud AI saat online.`
+          : `Cloud AI sementara tidak tersedia (${cloudFailureReason || 'gangguan koneksi'}) — otomatis beralih ke model lokal (${localTransformersLlm.getShortName(downloadedLocalModel)}) dan akan kembali ke Cloud AI saat pulih.`
+        : isDeviceOffline
+        ? 'Perangkat sedang offline & model lokal belum diunduh — otomatis dijawab oleh Built-in Small LLM di perangkat.'
+        : `Cloud AI sementara tidak tersedia (${cloudFailureReason || 'gangguan koneksi'}) — otomatis beralih ke Built-in Small LLM lokal dan akan kembali ke Cloud AI saat pulih.`
+      : undefined;
+
     const finalizeLocalOutcome = (outcome: AutonomousTurnOutcome): AutonomousTurnOutcome => {
-      if (cloudErrorNotice && !outcome.errorMessage) {
-        outcome.errorMessage = cloudErrorNotice;
+      if (offlineFallbackUsed) {
+        outcome.offlineFallbackUsed = true;
       }
+      if (resolvedFallbackNotice && !outcome.fallbackNotice) {
+        outcome.fallbackNotice = resolvedFallbackNotice;
+      }
+      intelligentAiCache.storeQueryResponse(userPrompt, outcome.reply, outcome.source, {
+        hasScreenFrame: Boolean(options?.screenFrameBase64),
+      });
       habitEngine.getCompactedEcosystemContext(true);
       this.notify();
       return outcome;
@@ -1471,7 +1495,8 @@ class AgentHarnessEngine {
       /\b(riset(\s+web|\s+pasar)?|cari\s+di\s+(internet|web|google)|tren\s+pasar\s+(online|web)|harga\s+pasaran\s+(online|web))\b/i.test(
         userPrompt
       ) &&
-      !cloudErrorNotice
+      !cloudFailureReason &&
+      !isDeviceOffline
     ) {
       const wr = await this.runWebResearch(userPrompt);
       return finalizeLocalOutcome({
@@ -1509,7 +1534,7 @@ class AgentHarnessEngine {
     }
 
     // 4. WebFetch Explicit URL
-    if (urlMatch && !lower.includes('mcp')) {
+    if (urlMatch && !lower.includes('mcp') && !isDeviceOffline) {
       const targetUrl = urlMatch[0];
       const wf = await this.webFetchUrl(targetUrl);
       return finalizeLocalOutcome({
@@ -1642,22 +1667,131 @@ return { totalOmzet: rev.totalRevenue, totalTransaksi: rev.count, modalRestockKr
       });
     }
 
-    // 8. Built-in Small LLM Engine (Cactus-Needle / SmolKasir) + Live Database Math
+    // 8. Local AI (WebGPU/Transformers.js) & Bidirectional Cloud AI Fallback + Built-in Small LLM
     const slm = builtinSmallLlm.generateChatReply(userPrompt, history);
     const matchedSkillNote =
       matchedSkills.length > 0
         ? `\n\n*Skill aktif diterapkan: ${matchedSkills.map((s) => s.name).join(', ')}.*`
         : '';
 
-    const activeSourceLabel = cloudErrorNotice
-      ? 'local-rag'
-      : provider === 'builtin-slm' || provider === 'hybrid'
-      ? `builtin-slm:${slm.modelId}`
-      : 'local-rag';
+    const shouldTryDownloadedTransformers =
+      Boolean(downloadedLocalModel) &&
+      (provider === 'local-ai' ||
+        offlineFallbackUsed ||
+        (isDeviceOffline && (provider === 'hybrid' || provider === 'gemini')));
+
+    let localModelFailedReason: string | undefined;
+
+    if (shouldTryDownloadedTransformers && downloadedLocalModel) {
+      const hotProductsContext = intelligentAiCache.getHotProductsGroundingSummary(userPrompt, 8);
+      const groundingSummary = [
+        `Toko: ${settings.storeName}`,
+        `Produk aktif: ${activeProducts.length}, Valuasi: Rp ${totalValuation.toLocaleString('id-ID')}`,
+        `Omzet hari ini: Rp ${todayRevenue.toLocaleString('id-ID')} (${todaySales.length} transaksi)`,
+        hotProductsContext ? `Produk Sering Ditanyakan (Cache Lokal):\n${hotProductsContext}` : '',
+        `Stok kritis: ${lowStockProducts.slice(0, 6).map((p) => `${p.name} (${p.currentStock} ${p.unit})`).join(', ') || 'Aman'}`,
+        `Data relevan:\n${slm.reply.slice(0, 520)}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      try {
+        const localLlmRes = await localTransformersLlm.generateStoreAwareReply(
+          userPrompt,
+          history.map((m) => ({ role: m.role, content: m.content })),
+          groundingSummary,
+          {
+            modelId: downloadedLocalModel,
+            temperature: settings.aiConfig?.temperature,
+            storeName: settings.storeName,
+          }
+        );
+
+        if (localLlmRes?.reply) {
+          const hasActionCard = Boolean(slm.proposedAction && slm.proposedAction.actionType !== 'NONE');
+          const combinedReply = hasActionCard
+            ? `${localLlmRes.reply}\n\n---\n**Ringkasan Aksi Toko:**\n${slm.reply}${matchedSkillNote}`
+            : `${localLlmRes.reply}${matchedSkillNote}`;
+
+          return finalizeLocalOutcome({
+            reply: combinedReply,
+            source: `local-webgpu:${localLlmRes.modelId}`,
+            activeModeLabel: `Model Lokal (${localTransformersLlm.getShortName(localLlmRes.modelId)} · ${localLlmRes.device.toUpperCase()})`,
+            toolsUsed: [
+              `transformers:${localLlmRes.device}`,
+              ...(slm.toolsUsed || []),
+            ],
+            delegatedSubAgents: [
+              {
+                role: 'Local WebGPU LLM',
+                specialty: `${localTransformersLlm.getShortName(localLlmRes.modelId)} (${localLlmRes.device.toUpperCase()})`,
+                task: offlineFallbackUsed
+                  ? 'Fallback otomatis saat Cloud AI tidak tersedia'
+                  : 'Inferensi model lokal di perangkat',
+                status: 'completed',
+                finding: 'Diproses 100% di perangkat dari cache model offline.',
+              },
+              ...(slm.subAgents || []),
+            ],
+            proposedStoreAction: hasActionCard ? slm.proposedAction : undefined,
+          });
+        }
+        localModelFailedReason = 'Model lokal mengembalikan respons kosong';
+      } catch (localErr: any) {
+        localModelFailedReason = localErr?.message || 'Model lokal gagal dijalankan di perangkat';
+      }
+    }
+
+    // Fallback arah sebaliknya (Local AI -> Cloud AI Gemini) ketika mode Local AI dipilih namun model lokal
+    // belum diunduh atau gagal inferensi dan perangkat sedang online.
+    let localToCloudFailureReason: string | undefined;
+    if (provider === 'local-ai' && !isDeviceOffline) {
+      const cloudFallbackRes = await callCloudHarness({
+        ...settings.aiConfig,
+        provider: 'gemini',
+        model: 'gemini-4-hydrogen',
+      });
+      if (cloudFallbackRes.ok) {
+        const localModelShort = localTransformersLlm.getShortName(preferredLocalModel);
+        const noticeText = !downloadedLocalModel
+          ? `Model Local AI (${localModelShort}) belum siap di perangkat — otomatis beralih ke Cloud AI (Gemini) dan akan kembali ke Model Lokal begitu tersedia.`
+          : `Model Local AI (${localModelShort}) tidak tersedia sementara (${localModelFailedReason || 'gagal dimuat'}) — otomatis beralih ke Cloud AI (Gemini) dan akan kembali ke Model Lokal saat pulih.`;
+        const outcomeWithNotice: AutonomousTurnOutcome = {
+          ...cloudFallbackRes.outcome,
+          fallbackNotice: noticeText,
+          activeModeLabel: 'Fallback · Cloud AI (Gemini)',
+        };
+        intelligentAiCache.storeQueryResponse(
+          userPrompt,
+          outcomeWithNotice.reply,
+          outcomeWithNotice.source,
+          { hasScreenFrame: Boolean(options?.screenFrameBase64) }
+        );
+        habitEngine.getCompactedEcosystemContext(true);
+        this.notify();
+        return outcomeWithNotice;
+      }
+      localToCloudFailureReason = cloudFallbackRes.reason;
+    }
+
+    const activeSourceLabel =
+      offlineFallbackUsed || provider === 'builtin-slm' || provider === 'hybrid' || provider === 'local-ai'
+        ? `builtin-slm:${slm.modelId}`
+        : 'local-rag';
+
+    const localFallbackNotice =
+      provider === 'local-ai'
+        ? isDeviceOffline
+          ? !downloadedLocalModel
+            ? 'Perangkat offline & model WebGPU belum diunduh — sementara dijawab oleh Built-in Small LLM. Akan beralih ke Cloud AI/Model Lokal saat tersedia.'
+            : `Model Local AI (${localTransformersLlm.getShortName(preferredLocalModel)}) terkendala (${localModelFailedReason || 'offline'}) — sementara dijawab oleh Built-in Small LLM.`
+          : `Model Local AI & Cloud Gemini sedang tidak tersedia (${localToCloudFailureReason || localModelFailedReason || 'gangguan jaringan'}) — sementara dijawab oleh Built-in Small LLM di perangkat.`
+        : resolvedFallbackNotice;
 
     return finalizeLocalOutcome({
       reply: `${slm.reply}${matchedSkillNote}`,
       source: activeSourceLabel,
+      fallbackNotice: localFallbackNotice,
       toolsUsed: slm.toolsUsed,
       delegatedSubAgents: slm.subAgents.length > 0 ? slm.subAgents : undefined,
       proposedStoreAction:
@@ -1665,6 +1799,259 @@ return { totalOmzet: rev.totalRevenue, totalTransaksi: rev.count, modalRestockKr
           ? slm.proposedAction
           : undefined,
     });
+  }
+
+  private async requestCloudHarness(
+    payload: Record<string, any>,
+    ctx: { userPrompt: string; todayStr: string; hasScreenFrame?: boolean }
+  ): Promise<
+    | { ok: true; outcome: AutonomousTurnOutcome }
+    | { ok: false; reason: string; providerOff?: boolean; statusCode?: number }
+  > {
+    try {
+      const res = await fetch('/api/ai/agent-harness', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(18000),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (data?.providerOff) {
+        return { ok: false, providerOff: true, reason: 'Provider Non-AI aktif.' };
+      }
+      if (!res.ok) {
+        return {
+          ok: false,
+          statusCode: res.status,
+          reason: formatClientSideApiError(data?.error, res.status),
+        };
+      }
+      if (!data?.harness) {
+        return {
+          ok: false,
+          statusCode: res.status,
+          reason: 'Respons server Cloud AI tidak lengkap.',
+        };
+      }
+
+      const h = data.harness;
+      const outcome: AutonomousTurnOutcome = {
+        reply: String(h.reply || ''),
+        source: data.source || 'gemini-4-hydrogen',
+        delegatedSubAgents:
+          Array.isArray(h.delegatedSubAgents) && h.delegatedSubAgents.length > 0
+            ? h.delegatedSubAgents
+            : undefined,
+        toolsUsed: Array.isArray(h.toolsUsed) && h.toolsUsed.length > 0 ? h.toolsUsed : undefined,
+        webResearchResult: h.webResearchResult || undefined,
+      };
+
+      const savedFactsList: AgentFact[] = [];
+      const deletedFactKeysList: string[] = [];
+
+      const actions = Array.isArray(h.clientActions) ? h.clientActions : [];
+      for (const act of actions) {
+        const type = String(act?.type || '');
+        const args = act?.args || {};
+        const toolResult = act?.result;
+
+        if (type === 'webfetch_url' && toolResult) {
+          outcome.webFetchResult = toolResult as WebFetchResult;
+        } else if (type === 'execute_sandbox_code' && args.code) {
+          const savedScript = storage.saveAgentScript({
+            name: String(args.name || 'Skrip Otonom Agent'),
+            description: String(args.description || 'Dibuat dan dieksekusi oleh AI Agent'),
+            code: String(args.code),
+            language: 'javascript',
+            trigger: 'manual',
+            status: 'active',
+            lastRunAt: new Date().toISOString(),
+            lastOutput: toolResult?.success
+              ? JSON.stringify(toolResult.result ?? toolResult.logs, null, 2)
+              : undefined,
+            lastError: toolResult?.error,
+          });
+          outcome.createdScript = savedScript;
+          if (toolResult) {
+            outcome.scriptExecution = toolResult as ScriptExecutionResult;
+          }
+        } else if (type === 'invoke_mcp_tool') {
+          const contentArr = toolResult?.content;
+          const text = Array.isArray(contentArr)
+            ? contentArr.map((c: any) => c.text || JSON.stringify(c)).join('\n')
+            : JSON.stringify(toolResult, null, 2);
+          outcome.mcpCallResult = {
+            serverName: String(args.serverName || 'MitaStock Core MCP'),
+            toolName: String(args.toolName || 'tool'),
+            outputText: text,
+          };
+        } else if (type === 'manage_skill' && args.name && args.instructions) {
+          outcome.addedSkill = storage.saveAgentSkill({
+            name: String(args.name),
+            description: String(args.description || 'Skill otonom yang dipelajari Agent'),
+            triggerKeywords:
+              Array.isArray(args.triggerKeywords) && args.triggerKeywords.length > 0
+                ? args.triggerKeywords.map((k: any) => String(k))
+                : String(args.name).toLowerCase().split(/\s+/).slice(0, 4),
+            instructions: String(args.instructions),
+            codeSnippet: args.codeSnippet ? String(args.codeSnippet) : undefined,
+            source: 'agent',
+            enabled: true,
+          });
+        } else if (type === 'manage_memory' && args.key) {
+          if (String(args.operation || '').toUpperCase() === 'DELETE') {
+            storage.deleteAgentFact(String(args.key));
+            deletedFactKeysList.push(String(args.key));
+          } else if (args.content) {
+            const cat = ['preference', 'supplier', 'pricing', 'operations', 'general'].includes(
+              args.category
+            )
+              ? args.category
+              : 'general';
+            const savedFact = storage.saveAgentFact({
+              key: String(args.key),
+              category: cat,
+              content: String(args.content),
+              source: 'agent',
+            });
+            savedFactsList.push(savedFact);
+          }
+        } else if (type === 'manage_cron' && args.cronExpression) {
+          const allowedTypes = [
+            'AUTONOMOUS_AUDIT',
+            'RUN_SCRIPT',
+            'CALL_MCP_TOOL',
+            'SYNC_WORKSPACE',
+            'AI_PROMPT_ROUTINE',
+          ];
+          const taskType = allowedTypes.includes(args.taskType)
+            ? (args.taskType as AgentCronJob['taskType'])
+            : 'AI_PROMPT_ROUTINE';
+          outcome.createdCron = storage.saveCronJob({
+            name: String(args.name || 'Jadwal Agen Otomatis'),
+            description: String(args.description || 'Dijadwalkan melalui instruksi AI Agent'),
+            cronExpression: String(args.cronExpression),
+            taskType,
+            prompt: String(args.prompt || ctx.userPrompt),
+            enabled: true,
+          });
+        } else if (type === 'manage_mcp_server' && args.endpointUrl) {
+          const mcpRes = await this.discoverAndSaveMcpServer({
+            name: String(args.name || 'Custom MCP Server'),
+            endpointUrl: String(args.endpointUrl),
+            authToken: args.authToken ? String(args.authToken) : undefined,
+          });
+          outcome.connectedMcp = mcpRes.server;
+        } else if (type === 'generate_report_document' && args.content) {
+          const fmt = ['markdown', 'csv', 'json', 'html'].includes(args.format)
+            ? args.format
+            : 'markdown';
+          outcome.reportExport = {
+            shouldGenerate: true,
+            title: String(args.title || 'Laporan MitaStock'),
+            format: fmt,
+            filename: String(args.filename || `laporan-mitastock-${ctx.todayStr}`),
+            content: String(args.content),
+          };
+        } else if (type === 'evolve_internal_meta_prompt' && args.newMetaPrompt) {
+          storage.updateAgentMetaPrompt(
+            String(args.newMetaPrompt),
+            String(args.rationale || 'Penyempurnaan otonom')
+          );
+          outcome.metaPromptUpdated = true;
+        } else if (
+          type === 'propose_or_execute_store_action' &&
+          args.actionType &&
+          args.actionType !== 'NONE'
+        ) {
+          let actionPayload: any = {};
+          try {
+            if (typeof args.payloadJson === 'string' && args.payloadJson.trim()) {
+              actionPayload = JSON.parse(args.payloadJson);
+            } else if (args.payload && typeof args.payload === 'object') {
+              actionPayload = args.payload;
+            }
+          } catch {
+            actionPayload = {};
+          }
+          const proposal: AutonomousActionProposal = {
+            actionType: args.actionType,
+            title: String(args.title || args.actionType),
+            summary: String(args.summary || 'Aksi toko oleh AI Agent'),
+            payload: actionPayload,
+            executable: true,
+          };
+          const safeAutoActions = [
+            'RUN_AUDIT',
+            'SYNC_WORKSPACE',
+            'ADD_DASHBOARD_WIDGET',
+            'TOGGLE_DASHBOARD_WIDGET',
+            'UPDATE_THEME',
+            'UPDATE_SETTINGS',
+          ];
+          if (args.autoExecute === true || safeAutoActions.includes(args.actionType)) {
+            const execRes = await this.executeStoreAction(proposal);
+            outcome.executedStoreActionMessage = execRes.message;
+          } else {
+            outcome.proposedStoreAction = proposal;
+          }
+        }
+      }
+
+      if (savedFactsList.length > 0) outcome.savedFacts = savedFactsList;
+      if (deletedFactKeysList.length > 0) outcome.deletedFactKeys = deletedFactKeysList;
+
+      if (h.metaPromptEvolution?.shouldUpdate && h.metaPromptEvolution?.newMetaPrompt) {
+        storage.updateAgentMetaPrompt(
+          String(h.metaPromptEvolution.newMetaPrompt),
+          String(h.metaPromptEvolution.rationale || 'Penyempurnaan otonom')
+        );
+        outcome.metaPromptUpdated = true;
+      }
+      if (h.reportExport?.shouldGenerate && h.reportExport?.content && !outcome.reportExport) {
+        const fmt = ['markdown', 'csv', 'json', 'html'].includes(h.reportExport.format)
+          ? h.reportExport.format
+          : 'markdown';
+        outcome.reportExport = {
+          shouldGenerate: true,
+          title: h.reportExport.title || 'Laporan MitaStock',
+          format: fmt,
+          filename: h.reportExport.filename || `laporan-mitastock-${ctx.todayStr}`,
+          content: h.reportExport.content,
+        };
+      }
+      if (
+        h.storeAction?.actionType &&
+        h.storeAction.actionType !== 'NONE' &&
+        !outcome.proposedStoreAction &&
+        !outcome.executedStoreActionMessage
+      ) {
+        let actionPayload: any = {};
+        try {
+          if (h.storeAction.payloadJson) actionPayload = JSON.parse(h.storeAction.payloadJson);
+        } catch {
+          actionPayload = {};
+        }
+        outcome.proposedStoreAction = {
+          actionType: h.storeAction.actionType,
+          title: h.storeAction.title || h.storeAction.actionType,
+          summary: h.storeAction.summary || 'Usulan aksi AI Agent Harness',
+          payload: actionPayload,
+          executable: true,
+        };
+      }
+
+      return { ok: true, outcome };
+    } catch (err: any) {
+      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      return {
+        ok: false,
+        reason: isTimeout
+          ? 'Server Cloud AI melebihi batas waktu (18 detik).'
+          : err?.message || 'Gagal menghubungi server Cloud AI.',
+      };
+    }
   }
 }
 

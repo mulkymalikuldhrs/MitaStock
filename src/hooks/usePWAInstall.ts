@@ -4,6 +4,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { localTransformersLlm } from '../core/localTransformersLlm';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -37,6 +38,7 @@ export function usePWAInstall() {
     const handleAppInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
+      void localTransformersLlm.ensureAutoBootstrapDownload('app-installed');
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
@@ -54,6 +56,7 @@ export function usePWAInstall() {
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
       setDeferredPrompt(null);
+      void localTransformersLlm.ensureAutoBootstrapDownload('app-installed');
     }
     return outcome;
   }, [deferredPrompt]);

@@ -42,6 +42,7 @@ import {
   ExportPreferences,
   AudioFeedbackConfig,
   BackgroundNotifConfig,
+  OfflineQueueEntityType,
 } from '../types';
 import { DEFAULT_QRIS_CONFIG, QRISConfig } from './qrisEngine';
 import { applyThemeToDOM, resolveThemeMode } from './glassTheme';
@@ -49,6 +50,7 @@ import { themeEmitter, ThemeEventListener, ThemeEventType, ThemeSnapshot } from 
 import { notificationEngine } from './notificationEngine';
 import { DEFAULT_MITASTOCK_LOGO } from './brandAssets';
 import { buildGeneratedProductThumbnail, extractProductSpecs } from './productMedia';
+import { offlineSyncQueue } from './offlineSyncQueue';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'mitastock_products_v1',
@@ -174,6 +176,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     baseUrl: '',
     model: 'cactus-needle-nano-v1',
     builtinModel: 'cactus-needle-nano-v1',
+    localWebGpuModel: 'HuggingFaceTB/SmolLM2-135M-Instruct',
     preferLocalForRoutine: true,
     temperature: 0.3,
     systemPrompt:
@@ -343,6 +346,23 @@ function setLocal<T>(key: string, value: T): void {
 class StorageManager {
   private initialized = false;
   private listenersAttached = false;
+  private queueSuppressedDepth = 0;
+
+  private enqueueIfOffline(
+    entityType: OfflineQueueEntityType,
+    summary: string,
+    payload: Record<string, any>,
+    idempotencyKey?: string
+  ): void {
+    if (this.queueSuppressedDepth > 0) return;
+    if (offlineSyncQueue.isDeviceOnline()) return;
+    void offlineSyncQueue.enqueue({
+      entityType,
+      summary,
+      payload,
+      idempotencyKey,
+    });
+  }
 
   public init() {
     if (this.initialized) return;
@@ -823,6 +843,12 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       products[index] = updatedProduct;
       setLocal(STORAGE_KEYS.PRODUCTS, products);
       this.logAudit('PRODUCT', updatedProduct.id, 'EDIT_PRODUCT', `Edit produk: ${updatedProduct.name}`);
+      this.enqueueIfOffline(
+        'PRODUCT_UPSERT',
+        `Edit Produk: ${updatedProduct.name} (Stok ${updatedProduct.currentStock} ${updatedProduct.unit})`,
+        { product: updatedProduct, isNew: false },
+        `prod-edit-${updatedProduct.id}-${updatedProduct.updatedAt}`
+      );
       return { success: true, product: updatedProduct };
     } else {
       // Create new (start cached stock at 0 before INITIAL ledger entry so stock is not double-counted)
@@ -843,19 +869,32 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       setLocal(STORAGE_KEYS.PRODUCTS, products);
 
       // Record initial stock movement if quantity > 0
+      let initialMovement: StockMovement | undefined;
       if (initialStock > 0) {
-        this.recordStockMovement({
-          productId: newProduct.id,
-          movementType: 'INITIAL',
-          quantity: initialStock,
-          costPerUnit: newProduct.costPrice,
-          reason: 'Saldo Awal Produk Baru',
-          timestamp: now,
-        });
+        this.queueSuppressedDepth++;
+        try {
+          const movRes = this.recordStockMovement({
+            productId: newProduct.id,
+            movementType: 'INITIAL',
+            quantity: initialStock,
+            costPerUnit: newProduct.costPrice,
+            reason: 'Saldo Awal Produk Baru',
+            timestamp: now,
+          });
+          initialMovement = movRes.movement;
+        } finally {
+          this.queueSuppressedDepth--;
+        }
       }
 
       const finalProduct = this.getProductById(newId) || { ...newProduct, currentStock: initialStock };
       this.logAudit('PRODUCT', newProduct.id, 'CREATE_PRODUCT', `Tambah produk baru: ${newProduct.name} (Stok: ${finalProduct.currentStock})`);
+      this.enqueueIfOffline(
+        'PRODUCT_UPSERT',
+        `Produk Baru: ${finalProduct.name} (Stok awal ${finalProduct.currentStock} ${finalProduct.unit})`,
+        { product: finalProduct, movement: initialMovement, isNew: true },
+        `prod-create-${finalProduct.id}`
+      );
       return { success: true, product: finalProduct };
     }
   }
@@ -920,6 +959,12 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
     products[index].updatedAt = new Date().toISOString();
     setLocal(STORAGE_KEYS.PRODUCTS, products);
     this.logAudit('PRODUCT', id, 'TOGGLE_STATUS', `Status produk diubah menjadi: ${products[index].status}`);
+    this.enqueueIfOffline(
+      'PRODUCT_STATUS',
+      `Status Produk ${products[index].name} -> ${products[index].status}`,
+      { productId: id, status: products[index].status, updatedAt: products[index].updatedAt },
+      `prod-status-${id}-${products[index].updatedAt}`
+    );
     return true;
   }
 
@@ -1038,6 +1083,13 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       `Mutasi ${movement.movementType} (${movement.quantity > 0 ? '+' : ''}${movement.quantity} ${product.unit}). Saldo baru: ${newBalance}. Alasan: ${movement.reason}`
     );
 
+    this.enqueueIfOffline(
+      'STOCK_MOVEMENT',
+      `Mutasi ${movement.movementType}: ${product.name} (${movement.quantity > 0 ? '+' : ''}${movement.quantity} ${product.unit} -> ${newBalance})`,
+      { movement: createdMovement, productStockAfter: newBalance },
+      createdMovement.id
+    );
+
     return { success: true, movement: createdMovement };
   }
 
@@ -1053,14 +1105,35 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       return { success: true, diff: 0 };
     }
 
-    const res = this.recordStockMovement({
-      productId,
-      movementType: 'OPNAME',
-      quantity: diff,
-      costPerUnit: product.costPrice,
-      reason: `Stock Opname Fisik: ${reason} (Sebelumnya ${product.currentStock}, Fisik ${physicalCount}, Selisih ${diff > 0 ? '+' : ''}${diff})`,
-      referenceId: `OPNAME-${Date.now()}`,
-    });
+    this.queueSuppressedDepth++;
+    let res: { success: boolean; movement?: StockMovement; error?: string };
+    try {
+      res = this.recordStockMovement({
+        productId,
+        movementType: 'OPNAME',
+        quantity: diff,
+        costPerUnit: product.costPrice,
+        reason: `Stock Opname Fisik: ${reason} (Sebelumnya ${product.currentStock}, Fisik ${physicalCount}, Selisih ${diff > 0 ? '+' : ''}${diff})`,
+        referenceId: `OPNAME-${Date.now()}`,
+      });
+    } finally {
+      this.queueSuppressedDepth--;
+    }
+
+    if (res.success && res.movement) {
+      this.enqueueIfOffline(
+        'STOCK_OPNAME',
+        `Stock Opname ${product.name}: ${physicalCount} ${product.unit} (Selisih ${diff > 0 ? '+' : ''}${diff})`,
+        {
+          productId,
+          productName: product.name,
+          physicalCount,
+          diff,
+          movement: res.movement,
+        },
+        res.movement.id
+      );
+    }
 
     return { success: res.success, diff, error: res.error };
   }
@@ -1118,44 +1191,53 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
 
     // Step 2: Build item snapshots and execute atomic stock deductions
     const saleItems: SaleItem[] = [];
+    const saleMovements: StockMovement[] = [];
 
-    for (const item of saleInput.items) {
-      const prod = products.find((p) => p.id === item.productId)!;
-      const price = prod.sellingPrice;
-      const cost = prod.costPrice;
-      const itemDisc = item.discount || 0;
-      const itemTotal = (price - itemDisc) * item.quantity;
+    this.queueSuppressedDepth++;
+    try {
+      for (const item of saleInput.items) {
+        const prod = products.find((p) => p.id === item.productId)!;
+        const price = prod.sellingPrice;
+        const cost = prod.costPrice;
+        const itemDisc = item.discount || 0;
+        const itemTotal = (price - itemDisc) * item.quantity;
 
-      const saleItem: SaleItem = {
-        id: `sitem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        saleId,
-        productId: prod.id,
-        nameSnapshot: prod.name,
-        skuSnapshot: prod.sku,
-        quantity: item.quantity,
-        priceSnapshot: price,
-        costSnapshot: cost,
-        taxAmount: (itemTotal * (prod.taxRate || 0)) / 100,
-        discount: itemDisc,
-        total: itemTotal,
-      };
+        const saleItem: SaleItem = {
+          id: `sitem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          saleId,
+          productId: prod.id,
+          nameSnapshot: prod.name,
+          skuSnapshot: prod.sku,
+          quantity: item.quantity,
+          priceSnapshot: price,
+          costSnapshot: cost,
+          taxAmount: (itemTotal * (prod.taxRate || 0)) / 100,
+          discount: itemDisc,
+          total: itemTotal,
+        };
 
-      saleItems.push(saleItem);
+        saleItems.push(saleItem);
 
-      // Execute atomic movement deduction
-      const movRes = this.recordStockMovement({
-        productId: prod.id,
-        movementType: 'SALE',
-        quantity: -item.quantity, // pengurangan
-        costPerUnit: cost,
-        reason: `Penjualan Kasir POS [Struk: ${receiptNumber}]`,
-        referenceId: receiptNumber,
-        timestamp: now,
-      });
+        // Execute atomic movement deduction
+        const movRes = this.recordStockMovement({
+          productId: prod.id,
+          movementType: 'SALE',
+          quantity: -item.quantity, // pengurangan
+          costPerUnit: cost,
+          reason: `Penjualan Kasir POS [Struk: ${receiptNumber}]`,
+          referenceId: receiptNumber,
+          timestamp: now,
+        });
 
-      if (!movRes.success) {
-        return { success: false, error: `Gagal memotong stok: ${movRes.error}` };
+        if (!movRes.success) {
+          return { success: false, error: `Gagal memotong stok: ${movRes.error}` };
+        }
+        if (movRes.movement) {
+          saleMovements.push(movRes.movement);
+        }
       }
+    } finally {
+      this.queueSuppressedDepth--;
     }
 
     // Step 3: Create Sale record
@@ -1184,7 +1266,7 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
     setLocal(STORAGE_KEYS.SALES, sales);
 
     // Record payment ledger
-    this.recordPayment({
+    const newPayment = this.recordPayment({
       referenceType: 'SALE',
       referenceId: newSale.id,
       amount: newSale.totalAmount,
@@ -1193,6 +1275,16 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
     });
 
     this.logAudit('SALE', newSale.id, 'CREATE_SALE', `Transaksi penjualan POS ${receiptNumber} berhasil. Total: Rp ${newSale.totalAmount.toLocaleString('id-ID')}`);
+    this.enqueueIfOffline(
+      'POS_SALE',
+      `Kasir POS ${receiptNumber} (${saleItems.length} item · Rp ${newSale.totalAmount.toLocaleString('id-ID')} · ${newSale.paymentMethod})`,
+      {
+        sale: newSale,
+        movements: saleMovements,
+        payment: newPayment,
+      },
+      newSale.id
+    );
 
     return { success: true, sale: newSale };
   }
@@ -1273,6 +1365,9 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
 
     const categories = this.getCategories();
     const defaultCatId = categories[0]?.id || 'cat-sembako';
+
+    const purchaseMovements: StockMovement[] = [];
+    const updatedProductsMap = new Map<string, Product>();
 
     for (const item of purchaseInput.items) {
       if (item.quantity <= 0) continue;
@@ -1389,15 +1484,24 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       }
 
       // Add stock movement atomically (updates currentStock in storage cleanly)
-      this.recordStockMovement({
-        productId: prod.id,
-        movementType: 'PURCHASE_RECEIPT',
-        quantity: item.quantity,
-        costPerUnit: item.costPerUnit,
-        reason: `Penerimaan Pembelian [Faktur: ${purchaseInput.invoiceNumber}] dari ${resolvedSupplierName}`,
-        referenceId: purchaseInput.invoiceNumber,
-        timestamp: now,
-      });
+      this.queueSuppressedDepth++;
+      try {
+        const movRes = this.recordStockMovement({
+          productId: prod.id,
+          movementType: 'PURCHASE_RECEIPT',
+          quantity: item.quantity,
+          costPerUnit: item.costPerUnit,
+          reason: `Penerimaan Pembelian [Faktur: ${purchaseInput.invoiceNumber}] dari ${resolvedSupplierName}`,
+          referenceId: purchaseInput.invoiceNumber,
+          timestamp: now,
+        });
+        if (movRes.movement) purchaseMovements.push(movRes.movement);
+      } finally {
+        this.queueSuppressedDepth--;
+      }
+
+      const latestProd = this.getProductById(prod.id);
+      if (latestProd) updatedProductsMap.set(latestProd.id, latestProd);
 
       // Auto-resolve any pending restock task for this product
       this.autoResolveTasksForProduct(prod.id, prod.name);
@@ -1424,6 +1528,17 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       newPurchase.id,
       'CREATE_PURCHASE',
       `Faktur beli ${purchaseInput.invoiceNumber} diterima dari ${resolvedSupplierName}. Total: Rp ${grandTotal.toLocaleString('id-ID')}`
+    );
+
+    this.enqueueIfOffline(
+      'PURCHASE_RECEIPT',
+      `Faktur Pembelian ${purchaseInput.invoiceNumber} (${purchaseItems.length} item · Rp ${grandTotal.toLocaleString('id-ID')})`,
+      {
+        purchase: newPurchase,
+        movements: purchaseMovements,
+        products: Array.from(updatedProductsMap.values()),
+      },
+      newPurchase.id
     );
 
     return { success: true, purchase: newPurchase };
@@ -1462,6 +1577,12 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
     expenses.unshift(newExpense);
     setLocal(STORAGE_KEYS.EXPENSES, expenses);
     this.logAudit('EXPENSE', newExpense.id, 'ADD_EXPENSE', `Pengeluaran [${newExpense.category}]: Rp ${newExpense.amount.toLocaleString('id-ID')} - ${newExpense.description}`);
+    this.enqueueIfOffline(
+      'EXPENSE_RECORD',
+      `Biaya [${newExpense.category}]: Rp ${newExpense.amount.toLocaleString('id-ID')} (${newExpense.description})`,
+      { expense: newExpense },
+      newExpense.id
+    );
     return newExpense;
   }
 
@@ -1689,6 +1810,12 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       productId,
       'AGENT_UPDATE_PRICE',
       `Harga jual '${products[idx].name}' diperbarui dari Rp ${oldPrice.toLocaleString('id-ID')} menjadi Rp ${products[idx].sellingPrice.toLocaleString('id-ID')}`
+    );
+    this.enqueueIfOffline(
+      'PRODUCT_PRICE',
+      `Harga Jual ${products[idx].name}: Rp ${oldPrice.toLocaleString('id-ID')} -> Rp ${products[idx].sellingPrice.toLocaleString('id-ID')}`,
+      { productId, sellingPrice: products[idx].sellingPrice, updatedAt: products[idx].updatedAt },
+      `prod-price-${productId}-${products[idx].updatedAt}`
     );
     return { success: true, product: products[idx] };
   }
@@ -2215,6 +2342,7 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
 
   public resetToFactory(): void {
     localStorage.clear();
+    void offlineSyncQueue.clearAllForReset();
     this.initialized = false;
     this.init();
   }

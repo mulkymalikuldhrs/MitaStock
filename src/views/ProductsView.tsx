@@ -270,13 +270,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Top Header & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Katalog Produk &amp; Rak Etalase Toko
+            Daftar Barang
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Etalase produk 3D nyata lengkap dengan label harga, modal HPP, dan meteran stok fisik
+            <span className="font-mono tabular-nums">{filteredProducts.length}</span> barang ditampilkan · Katalog 3D &amp; tabel harga cepat
           </p>
         </div>
 
@@ -289,7 +289,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 feedbackAudio.playTap();
                 setViewMode('catalog3d');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 viewMode === 'catalog3d' ? 'skeuo-btn-primary' : 'text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -302,7 +302,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 feedbackAudio.playTap();
                 setViewMode('table');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 viewMode === 'table' ? 'skeuo-btn-primary' : 'text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -315,14 +315,14 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
             type="button"
             onClick={handleBatchAutoPhoto}
             disabled={isBatchPhotoRunning}
-            className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="skeuo-btn-secondary min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
           >
             {isBatchPhotoRunning ? (
               <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
             ) : (
               <Sparkles className="w-4 h-4 text-emerald-600" />
             )}
-            <span>{isBatchPhotoRunning ? 'Mengidentifikasi...' : 'Auto-Foto'}</span>
+            <span>{isBatchPhotoRunning ? 'Mencari Foto...' : 'Auto-Foto'}</span>
           </button>
 
           <button
@@ -331,10 +331,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               feedbackAudio.playTap();
               openCreateModal();
             }}
-            className="skeuo-btn-primary px-4 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            className="skeuo-btn-primary min-h-[38px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>Tambah Produk</span>
+            <span>Tambah Barang</span>
           </button>
         </div>
       </div>
@@ -353,8 +353,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       )}
 
       {/* Filter and Search Console */}
-      <div className="glass-card p-4 rounded-2xl space-y-3">
-        <div className="flex flex-col md:flex-row gap-3">
+      <div className="glass-card p-3.5 sm:p-4 rounded-2xl space-y-3">
+        <div className="flex flex-col md:flex-row gap-2.5">
           {/* Search Input */}
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -362,8 +362,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Cari produk di rak toko berdasarkan nama, SKU, atau barcode..."
-              className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              placeholder="Cari nama barang, SKU, atau barcode..."
+              className="w-full min-h-[42px] pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
 
@@ -371,7 +371,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 shrink-0 font-semibold"
+            className="min-h-[42px] px-3 py-2 text-xs rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 shrink-0 font-semibold"
           >
             <option value="all">Semua Kategori</option>
             {categories.map((c) => (
@@ -383,36 +383,28 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         </div>
 
         {/* Status Segmented Switches */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1 shrink-0">
-              Status Rak:
-            </span>
-            {[
-              { id: 'all', label: 'Semua Aktif' },
-              { id: 'safe', label: 'Stok Aman' },
-              { id: 'low', label: 'Menipis' },
-              { id: 'empty', label: 'Habis (0)' },
-              { id: 'archived', label: 'Diarsipkan' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  feedbackAudio.playTap();
-                  setStockStatusFilter(tab.id as any);
-                }}
-                className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap cursor-pointer ${
-                  stockStatusFilter === tab.id ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-            {filteredProducts.length} barang di etalase
-          </span>
+        <div className="flex items-center gap-1.5 overflow-x-auto text-xs pb-0.5">
+          {[
+            { id: 'all', label: 'Semua Aktif' },
+            { id: 'safe', label: 'Stok Aman' },
+            { id: 'low', label: 'Menipis' },
+            { id: 'empty', label: 'Habis (0)' },
+            { id: 'archived', label: 'Diarsipkan' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                feedbackAudio.playTap();
+                setStockStatusFilter(tab.id as any);
+              }}
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                stockStatusFilter === tab.id ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 

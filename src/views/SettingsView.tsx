@@ -46,6 +46,9 @@ import {
   BellRing,
   Calendar,
   XCircle,
+  Cloud,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { storage } from '../core/storage';
 import { getLocalDateKey } from '../core/dateUtils';
@@ -66,12 +69,22 @@ import {
   ExportPreferences,
   GlassThemeConfig,
   McpServerConfig,
+  OfflineQueueEntityType,
+  OfflineQueueSnapshot,
   SyncLogEntry,
 } from '../types';
 import {
   BUILTIN_SLM_MODELS,
   LOCAL_SMALL_LLM_PRESETS,
 } from '../core/builtinSmallLlm';
+import {
+  formatMegabytes,
+  LOCAL_WEBGPU_MODELS,
+  localTransformersLlm,
+  LocalTransformersState,
+} from '../core/localTransformersLlm';
+import { intelligentAiCache, IntelligentCacheSnapshot } from '../core/intelligentAiCache';
+import { offlineSyncQueue } from '../core/offlineSyncQueue';
 import { isValidHexColor, normalizeHexColor } from '../core/glassTheme';
 import { useTheme } from '../core/useTheme';
 import { COLOR_PRESETS, DESIGN_STYLE_OPTIONS } from '../components/GlassCustomizerModal';
@@ -102,6 +115,17 @@ import { habitEngine } from '../core/habitEngine';
 import { feedbackAudio } from '../core/feedbackAudio';
 import { backgroundNotifier } from '../core/backgroundNotifier';
 
+const OFFLINE_ENTITY_LABELS: Record<OfflineQueueEntityType, string> = {
+  POS_SALE: 'Kasir POS',
+  STOCK_MOVEMENT: 'Mutasi Stok',
+  STOCK_OPNAME: 'Stock Opname',
+  PURCHASE_RECEIPT: 'Faktur Belanja',
+  PRODUCT_UPSERT: 'Simpan Produk',
+  PRODUCT_PRICE: 'Ubah Harga',
+  PRODUCT_STATUS: 'Status Produk',
+  EXPENSE_RECORD: 'Biaya Usaha',
+};
+
 interface SettingsViewProps {
   onRefresh: () => void;
   onOpenGlassCustomizer?: () => void;
@@ -115,7 +139,10 @@ const normalizeWhatsAppPhone = (raw: string): string => {
   return `62${digits}`;
 };
 
+type SettingsCategoryTab = 'store' | 'appearance' | 'ai' | 'payments' | 'sync';
+
 export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGlassCustomizer }) => {
+  const [settingsTab, setSettingsTab] = useState<SettingsCategoryTab>('store');
   const currentSettings = storage.getSettings();
   const categories = storage.getCategories();
   const units = storage.getUnits();
@@ -180,12 +207,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
   const [cronPrompt, setCronPrompt] = useState('');
   const [cronNotice, setCronNotice] = useState('');
 
-  // 4. AI Model, Built-in Small LLM, Custom Base URL & System Prompt state
+  // 4. AI Model, Cloud AI / Local AI (WebGPU/Transformers.js), Built-in Small LLM & System Prompt state
   const [aiProvider, setAiProvider] = useState(currentSettings.aiConfig.provider);
   const [aiBaseUrl, setAiBaseUrl] = useState(currentSettings.aiConfig.baseUrl || '');
   const [aiModel, setAiModel] = useState(currentSettings.aiConfig.model || 'cactus-needle-nano-v1');
   const [aiBuiltinModel, setAiBuiltinModel] = useState<BuiltinSmallModelId>(
     currentSettings.aiConfig.builtinModel || 'cactus-needle-nano-v1'
+  );
+  const [localWebGpuModel, setLocalWebGpuModel] = useState<string>(
+    currentSettings.aiConfig.localWebGpuModel || LOCAL_WEBGPU_MODELS[0].id
+  );
+  const [localLlmState, setLocalLlmState] = useState<LocalTransformersState>(() =>
+    localTransformersLlm.getState()
+  );
+  const [aiCacheSnapshot, setAiCacheSnapshot] = useState<IntelligentCacheSnapshot>(() =>
+    intelligentAiCache.getSnapshot()
+  );
+  const [isDeviceOnline, setIsDeviceOnline] = useState<boolean>(() =>
+    agentHarness.isDeviceOnline()
   );
   const [preferLocalForRoutine, setPreferLocalForRoutine] = useState<boolean>(
     currentSettings.aiConfig.preferLocalForRoutine !== false
@@ -196,6 +235,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
   const [aiConfigStatus, setAiConfigStatus] = useState('');
   const [isTestingLlm, setIsTestingLlm] = useState(false);
   const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  useEffect(() => {
+    localTransformersLlm.setSelectedModelId(localWebGpuModel);
+    const unsubLocal = localTransformersLlm.subscribe(() => {
+      setLocalLlmState(localTransformersLlm.getState());
+    });
+    const unsubCache = intelligentAiCache.subscribe(() => {
+      setAiCacheSnapshot(intelligentAiCache.getSnapshot());
+    });
+    const unsubAgent = agentHarness.subscribe(() => {
+      setIsDeviceOnline(agentHarness.isDeviceOnline());
+    });
+    return () => {
+      unsubLocal();
+      unsubCache();
+      unsubAgent();
+    };
+  }, [localWebGpuModel]);
 
   // 5. QRIS, Bank, Telegram & WhatsApp state
   const [qrisNmid, setQrisNmid] = useState(currentSettings.qrisConfig?.nmid || 'ID1020000000000');
@@ -273,6 +330,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>(() => storage.getSyncLogs());
   const [syncLogFilter, setSyncLogFilter] = useState<'ALL' | 'success' | 'error'>('ALL');
   const [isSyncingAll, setIsSyncingAll] = useState(false);
+  const [queueSnapshot, setQueueSnapshot] = useState<OfflineQueueSnapshot>(() =>
+    offlineSyncQueue.getSnapshot()
+  );
+  const [batchSyncMsg, setBatchSyncMsg] = useState('');
+  const [serverBatchStatus, setServerBatchStatus] = useState<{
+    totalBatches: number;
+    totalProcessedKeys: number;
+    lastBatchAt: string | null;
+  } | null>(null);
 
   // Audio (<1s), Haptic, Background Notifications & Export Format state
   const [audioCfg, setAudioCfg] = useState<AudioFeedbackConfig>(
@@ -323,6 +389,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
     setSyncLogs(storage.getSyncLogs());
   };
 
+  const refreshServerBatchStatus = async () => {
+    try {
+      const res = await fetch('/api/sync/batch-status', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setServerBatchStatus({
+          totalBatches: Number(data.totalBatches || 0),
+          totalProcessedKeys: Number(data.totalProcessedKeys || 0),
+          lastBatchAt: data.lastBatchAt || null,
+        });
+      }
+    } catch {
+      // Ignore when offline
+    }
+  };
+
   useEffect(() => {
     const unsubAuth = initGoogleAuth(
       (user) => {
@@ -334,12 +416,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
       }
     );
     const unsubHarness = agentHarness.subscribe(reloadAutomationLists);
+    const unsubQueue = offlineSyncQueue.subscribe(() => {
+      setQueueSnapshot(offlineSyncQueue.getSnapshot());
+    });
+    void offlineSyncQueue.init().then(() => {
+      setQueueSnapshot(offlineSyncQueue.getSnapshot());
+    });
     fetchServerLocalFolderStatus().then((st) => {
       if (st) setLocalStatus(st);
     });
+    void refreshServerBatchStatus();
     return () => {
       unsubAuth();
       unsubHarness();
+      unsubQueue();
     };
   }, []);
 
@@ -611,12 +701,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
   };
 
   // AI Model Config Handlers
+  const applyAiModeSelection = (
+    nextProv: 'gemini' | 'local-ai' | 'hybrid' | 'builtin-slm' | 'ollama' | 'custom' | 'off',
+    persistImmediately = false
+  ) => {
+    setAiProvider(nextProv);
+    setLlmTestResult(null);
+
+    let nextModel = aiModel;
+    if (nextProv === 'builtin-slm' || nextProv === 'hybrid') {
+      nextModel = aiBuiltinModel;
+      setAiModel(nextModel);
+    } else if (nextProv === 'local-ai') {
+      nextModel = localWebGpuModel;
+      setAiModel(nextModel);
+    } else if (nextProv === 'gemini') {
+      if (
+        !aiModel ||
+        aiModel.startsWith('cactus-') ||
+        aiModel.startsWith('smol-') ||
+        aiModel.includes('/')
+      ) {
+        nextModel = 'gemini-4-hydrogen';
+        setAiModel(nextModel);
+      }
+    } else if (nextProv === 'ollama' && !aiBaseUrl) {
+      setAiBaseUrl('http://localhost:11434/v1');
+      nextModel = 'qwen2.5:0.5b';
+      setAiModel(nextModel);
+    }
+
+    if (persistImmediately) {
+      const isManagedProvider =
+        nextProv === 'gemini' ||
+        nextProv === 'local-ai' ||
+        nextProv === 'builtin-slm' ||
+        nextProv === 'hybrid';
+      storage.saveSettings({
+        aiConfig: {
+          provider: nextProv,
+          baseUrl: aiBaseUrl.trim(),
+          model: nextModel,
+          builtinModel: aiBuiltinModel,
+          localWebGpuModel,
+          preferLocalForRoutine,
+          apiKey: isManagedProvider ? undefined : aiApiKey.trim() || undefined,
+          temperature: Number(aiTemperature),
+          systemPrompt: aiSystemPrompt.trim(),
+        },
+      });
+      setAiConfigStatus(
+        nextProv === 'gemini'
+          ? 'Mode Cloud AI (Gemini) aktif! Otomatis beralih ke model lokal saat offline & kembali ke Gemini saat online.'
+          : nextProv === 'local-ai'
+          ? 'Mode Local AI (WebGPU / Transformers.js) aktif! Berjalan 100% di perangkat.'
+          : 'Mode AI diperbarui dan disimpan.'
+      );
+      onRefresh();
+    }
+  };
+
   const handleSaveAIConfig = (e: React.FormEvent) => {
     e.preventDefault();
-    const isManagedProvider = aiProvider === 'gemini' || aiProvider === 'builtin-slm' || aiProvider === 'hybrid';
+    const isManagedProvider =
+      aiProvider === 'gemini' ||
+      aiProvider === 'local-ai' ||
+      aiProvider === 'builtin-slm' ||
+      aiProvider === 'hybrid';
     const resolvedModel =
       aiProvider === 'builtin-slm'
         ? aiBuiltinModel
+        : aiProvider === 'local-ai'
+        ? localWebGpuModel
         : aiModel.trim() || (aiProvider === 'hybrid' ? aiBuiltinModel : 'gemini-4-hydrogen');
     storage.saveSettings({
       aiConfig: {
@@ -624,13 +780,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
         baseUrl: aiBaseUrl.trim(),
         model: resolvedModel,
         builtinModel: aiBuiltinModel,
+        localWebGpuModel,
         preferLocalForRoutine,
         apiKey: isManagedProvider ? undefined : aiApiKey.trim() || undefined,
         temperature: Number(aiTemperature),
         systemPrompt: aiSystemPrompt.trim(),
       },
     });
-    setAiConfigStatus('Sip! Pengaturan model AI & Built-in Small LLM berhasil disimpan.');
+    setAiConfigStatus('Sip! Pengaturan model AI & model offline berhasil disimpan.');
     onRefresh();
     setTimeout(() => setAiConfigStatus(''), 3500);
   };
@@ -645,14 +802,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
       return;
     }
 
+    if (aiProvider === 'local-ai') {
+      const isDownloaded = localTransformersLlm.hasDownloadedModel(localWebGpuModel);
+      const shortName = localTransformersLlm.getShortName(localWebGpuModel);
+      if (!isDownloaded) {
+        setLlmTestResult({
+          ok: false,
+          msg: `Model lokal ${shortName} belum diunduh. Klik tombol "Unduh Model Offline" terlebih dahulu (saat ini fallback memakai Built-in Small LLM).`,
+        });
+        return;
+      }
+      setIsTestingLlm(true);
+      try {
+        const ok = await localTransformersLlm.verifyOrLoadCachedModel(localWebGpuModel);
+        setLlmTestResult({
+          ok,
+          msg: ok
+            ? `Model Local AI (${shortName}) terverifikasi di cache perangkat (${localLlmState.activeDevice.toUpperCase()}) dan siap bekerja offline!`
+            : localLlmState.errorMessage || 'Cache model lokal tidak ditemukan; silakan unduh ulang.',
+        });
+      } finally {
+        setIsTestingLlm(false);
+      }
+      return;
+    }
+
     setIsTestingLlm(true);
     setLlmTestResult(null);
     try {
-      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      if (isOffline && aiProvider === 'hybrid') {
+      const isOffline = !agentHarness.isDeviceOnline();
+      if (isOffline && (aiProvider === 'hybrid' || aiProvider === 'gemini')) {
+        const downloadedId = localTransformersLlm.getAnyDownloadedModelId(localWebGpuModel);
         setLlmTestResult({
           ok: true,
-          msg: 'Perangkat sedang offline — Mode Auto Hemat otomatis memakai Built-in Small LLM tanpa kendala.',
+          msg: downloadedId
+            ? `Perangkat sedang offline — otomatis beralih ke model lokal terunduh (${localTransformersLlm.getShortName(downloadedId)}), dan akan kembali ke Gemini saat online.`
+            : 'Perangkat sedang offline — otomatis fallback ke Built-in Small LLM. Unduh model WebGPU untuk inferensi Transformers.js offline.',
         });
         return;
       }
@@ -673,10 +858,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
         msg: data.message || 'Status koneksi diterima.',
       });
     } catch (err: any) {
-      if (aiProvider === 'hybrid') {
+      if (aiProvider === 'hybrid' || aiProvider === 'gemini') {
+        const downloadedId = localTransformersLlm.getAnyDownloadedModelId(localWebGpuModel);
         setLlmTestResult({
           ok: true,
-          msg: 'Cloud server tidak terjangkau saat ini — Mode Auto Hemat otomatis memakai Built-in Small LLM secara offline.',
+          msg: downloadedId
+            ? `Cloud tidak terjangkau — otomatis memakai model lokal (${localTransformersLlm.getShortName(downloadedId)}).`
+            : 'Cloud server tidak terjangkau saat ini — otomatis fallback ke Built-in Small LLM secara offline.',
         });
       } else {
         setLlmTestResult({ ok: false, msg: err.message || 'Gagal menguji koneksi model.' });
@@ -894,9 +1082,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
     onRefresh();
   };
 
+  const handleFlushOfflineBatchNow = async () => {
+    setBatchSyncMsg('Memeriksa kestabilan server & mengirim antrean batch...');
+    const res = await offlineSyncQueue.retryFailedNow();
+    setBatchSyncMsg(res.message);
+    if (res.syncedCount > 0) {
+      feedbackAudio.playExportDone();
+    }
+    const st = await fetchServerLocalFolderStatus();
+    if (st) setLocalStatus(st);
+    await refreshServerBatchStatus();
+    setSyncLogs(storage.getSyncLogs());
+    onRefresh();
+  };
+
+  const handleClearOfflineSyncedHistory = async () => {
+    const removed = await offlineSyncQueue.clearSyncedHistory();
+    setBatchSyncMsg(
+      removed > 0
+        ? `${removed} riwayat antrean yang sudah tersinkron dibersihkan dari IndexedDB.`
+        : 'Tidak ada riwayat tersinkron yang perlu dibersihkan.'
+    );
+  };
+
   const handleSyncAllDestinationsNow = async () => {
     setIsSyncingAll(true);
     try {
+      const qSnap = offlineSyncQueue.getSnapshot();
+      if (qSnap.pendingCount + qSnap.failedCount > 0) {
+        const batchRes = await offlineSyncQueue.retryFailedNow();
+        setBatchSyncMsg(batchRes.message);
+        await refreshServerBatchStatus();
+      }
+
       const dump = storage.exportFullDump();
       const srv = await syncToServerLocalFolder(dump);
       if (srv.status) setLocalStatus(srv.status);
@@ -1148,13 +1366,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
   return (
     <div className="space-y-6 max-w-4xl pb-12">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Pengaturan Toko, Tampilan &amp; AI Agent
+            Pengaturan Toko
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Semua konfigurasi toko, tema, skill &amp; MCP, model AI, GPS cuaca, pembayaran, dan cadangan terpusat rapi di sini
+            Pilih kategori di bawah untuk mengatur profil toko, tampilan, AI, pembayaran, atau sinkronisasi.
           </p>
         </div>
 
@@ -1162,12 +1380,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           <button
             type="button"
             onClick={onOpenGlassCustomizer}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 transition-colors flex items-center gap-2 shadow-xs shrink-0 cursor-pointer"
+            className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer"
           >
-            <Palette className="w-4 h-4" />
-            <span>Kustomisasi Tampilan Lengkap</span>
+            <Palette className="w-4 h-4 text-emerald-600" />
+            <span>Atur Tema Cepat</span>
           </button>
         )}
+      </div>
+
+      {/* Category Tab Strip */}
+      <div className="skeuo-segmented p-1 rounded-2xl flex items-center gap-1 overflow-x-auto text-xs">
+        {(
+          [
+            { id: 'store', label: 'Toko & Satuan', icon: Store },
+            { id: 'appearance', label: 'Tampilan & Suara', icon: Palette },
+            { id: 'ai', label: 'AI & Otomasi', icon: Cpu },
+            { id: 'payments', label: 'Pembayaran & Bot', icon: QrCode },
+            { id: 'sync', label: 'Sync & Cadangan', icon: Database },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = settingsTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                feedbackAudio.playTap();
+                setSettingsTab(tab.id);
+              }}
+              className={`min-h-[40px] px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                active
+                  ? 'skeuo-btn-primary'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {feedback && (
@@ -1196,6 +1448,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
         </div>
       )}
 
+      {/* TAB: TOKO & SATUAN (Logo, Profil Toko & Kategori/Unit) */}
+      {settingsTab === 'store' && (
+        <div className="space-y-5">
       {/* SECTION 1: BRANDING, LOGO BAWAAN MITASTOCK & NAMA APLIKASI */}
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-4">
         <div className="flex items-center gap-2 pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
@@ -1269,7 +1524,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </div>
         </div>
       </div>
+        </div>
+      )}
 
+      {/* TAB: TAMPILAN & SUARA (Gaya Tampilan, Warna, Wallpaper, Suara & Notifikasi) */}
+      {settingsTab === 'appearance' && (
+        <div className="space-y-5">
       {/* SECTION 2: GAYA TAMPILAN (5 DESIGN STYLES), WARNA & CUSTOM WALLPAPER */}
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-5 text-xs">
         <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
@@ -1461,7 +1721,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </div>
         </div>
       </div>
+        </div>
+      )}
 
+      {/* TAB: AI & OTOMASI (Skills, MCP, Jadwal + Mode AI Cloud/Local) */}
+      {settingsTab === 'ai' && (
+        <div className="space-y-5">
       {/* SECTION 3: SKILLS & CUSTOM MCP TERPADU (+ CRON JADWAL OTOMATIS) */}
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-6 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
@@ -1774,7 +2039,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
         </div>
       </div>
 
-      {/* SECTION 4: PENGATURAN MODEL AI & CUSTOM BASE URL */}
+      {/* SECTION 4: PENGATURAN MODEL AI, CLOUD AI VS LOCAL AI (WEBGPU) & DOWNLOAD MODEL OFFLINE */}
       <form
         onSubmit={handleSaveAIConfig}
         className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-4 text-xs"
@@ -1783,49 +2048,149 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-emerald-600" />
             <h2 className="font-bold text-sm text-slate-900 dark:text-white">
-              4. Pengaturan Model AI, Custom Base URL &amp; Kepribadian Agent
+              4. Mode AI: Cloud AI (Gemini) vs Local AI (WebGPU) &amp; Model Offline
             </h2>
           </div>
-          {currentSettings.agentMetaPrompt && (
-            <button
-              type="button"
-              onClick={() => {
-                storage.updateAgentMetaPrompt('', 'Reset meta-prompt oleh pengguna');
-                setAiConfigStatus('Strategi pembelajaran mandiri agen direset ke standar.');
-                onRefresh();
-              }}
-              className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 ${
+                isDeviceOnline
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+              }`}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Reset Evolusi Prompt Agen</span>
-            </button>
-          )}
+              {isDeviceOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+              <span>{isDeviceOnline ? 'Online' : 'Offline · Fallback Lokal Aktif'}</span>
+            </span>
+            {currentSettings.agentMetaPrompt && (
+              <button
+                type="button"
+                onClick={() => {
+                  storage.updateAgentMetaPrompt('', 'Reset meta-prompt oleh pengguna');
+                  setAiConfigStatus('Strategi pembelajaran mandiri agen direset ke standar.');
+                  onRefresh();
+                }}
+                className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Reset Evolusi Prompt Agen</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Mode Utama: Cloud AI (Gemini) vs Local AI (WebGPU / Transformers.js) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => applyAiModeSelection('gemini', true)}
+            className={`p-4 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+              aiProvider === 'gemini' ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-xs flex items-center gap-1.5">
+                  <Cloud className="w-4 h-4" />
+                  <span>Cloud AI (Gemini)</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold ${
+                    aiProvider === 'gemini'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  }`}
+                >
+                  AUTO FALLBACK
+                </span>
+              </div>
+              <p
+                className={`text-[11px] leading-snug ${
+                  aiProvider === 'gemini' ? 'text-emerald-50' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Pakai Gemini penuh saat online. Jika koneksi terputus atau offline, otomatis beralih ke model lokal yang sudah diunduh lalu kembali ke Gemini saat online.
+              </p>
+            </div>
+            <div
+              className={`text-[10px] font-mono pt-1.5 border-t ${
+                aiProvider === 'gemini'
+                  ? 'border-white/20 text-emerald-100'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-500'
+              }`}
+            >
+              {isDeviceOnline ? 'Aktif via Cloud Gemini' : 'Sedang Offline -> Model Lokal'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyAiModeSelection('local-ai', true)}
+            className={`p-4 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+              aiProvider === 'local-ai' ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-xs flex items-center gap-1.5">
+                  <HardDrive className="w-4 h-4" />
+                  <span>Local AI (WebGPU / Transformers.js)</span>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold ${
+                    aiProvider === 'local-ai'
+                      ? 'bg-white/20 text-white'
+                      : localLlmState.downloadStatus === 'ready'
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  }`}
+                >
+                  {localLlmState.downloadStatus === 'ready'
+                    ? `SIAP · ${localLlmState.activeDevice.toUpperCase()}`
+                    : localLlmState.downloadStatus === 'downloading'
+                    ? `${localLlmState.progressPct}%`
+                    : 'PERLU UNDUH'}
+                </span>
+              </div>
+              <p
+                className={`text-[11px] leading-snug ${
+                  aiProvider === 'local-ai' ? 'text-emerald-50' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Jalankan LLM di perangkat via WebGPU/WASM setelah model diunduh. Jika model belum siap atau gagal dimuat saat online, otomatis beralih ke Cloud AI (Gemini).
+              </p>
+            </div>
+            <div
+              className={`text-[10px] font-mono pt-1.5 border-t ${
+                aiProvider === 'local-ai'
+                  ? 'border-white/20 text-emerald-100'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-500'
+              }`}
+            >
+              Model: {localTransformersLlm.getShortName(localWebGpuModel)} ·{' '}
+              {localTransformersLlm.getAnyDownloadedModelId(localWebGpuModel)
+                ? 'Siap Offline · Auto Cloud Fallback'
+                : isDeviceOnline
+                ? 'Sementara Fallback Cloud Gemini'
+                : 'Built-in SLM Offline'}
+            </div>
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Penyedia Model AI:
+              Penyedia Model AI (Lengkap):
             </label>
             <select
               value={aiProvider}
-              onChange={(e) => {
-                const nextProv = e.target.value as any;
-                setAiProvider(nextProv);
-                if (nextProv === 'builtin-slm' || nextProv === 'hybrid') {
-                  setAiModel(aiBuiltinModel);
-                } else if (nextProv === 'gemini' && (aiModel.startsWith('cactus-') || aiModel.startsWith('smol-'))) {
-                  setAiModel('gemini-4-hydrogen');
-                } else if (nextProv === 'ollama' && !aiBaseUrl) {
-                  setAiBaseUrl('http://localhost:11434/v1');
-                  setAiModel('qwen2.5:0.5b');
-                }
-              }}
+              onChange={(e) => applyAiModeSelection(e.target.value as any, false)}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold"
             >
-              <option value="builtin-slm">Built-in Small LLM: Cactus-Needle (Gratis &amp; Offline)</option>
-              <option value="hybrid">Auto Hemat Billing (Cactus-Needle + Cloud Seperlunya)</option>
-              <option value="gemini">Cloud Gemini Full Server AI</option>
+              <option value="gemini">Cloud AI (Gemini + Auto Fallback Offline)</option>
+              <option value="local-ai">Local AI (WebGPU / Transformers.js)</option>
+              <option value="hybrid">Auto Hemat Billing (Cactus-Needle + Cloud)</option>
+              <option value="builtin-slm">Built-in Small LLM: Cactus-Needle (0 MB)</option>
               <option value="ollama">Ollama / Cactus Local Server</option>
               <option value="custom">Custom OpenAI-Compatible Endpoint</option>
               <option value="off">Nonaktif (Pencarian Dasar)</option>
@@ -1838,10 +2203,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
             </label>
             <input
               type="text"
-              value={aiProvider === 'builtin-slm' ? aiBuiltinModel : aiModel}
+              value={
+                aiProvider === 'builtin-slm'
+                  ? aiBuiltinModel
+                  : aiProvider === 'local-ai'
+                  ? localWebGpuModel
+                  : aiModel
+              }
               onChange={(e) => setAiModel(e.target.value)}
-              disabled={aiProvider === 'off' || aiProvider === 'builtin-slm'}
-              placeholder="cactus-needle-nano-v1 / qwen2.5:0.5b"
+              disabled={aiProvider === 'off' || aiProvider === 'builtin-slm' || aiProvider === 'local-ai'}
+              placeholder="gemini-4-hydrogen / HuggingFaceTB/SmolLM2-135M-Instruct"
               className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono disabled:opacity-60"
             />
           </div>
@@ -1860,6 +2231,257 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
               onChange={(e) => setAiTemperature(parseFloat(e.target.value))}
               className="w-full accent-emerald-600 mt-2 cursor-pointer disabled:opacity-50"
             />
+          </div>
+        </div>
+
+        {/* Panel Unduhan & Indikator Status Model Offline (WebGPU / Transformers.js) */}
+        <div className="p-4 rounded-xl skeuo-well space-y-3 border border-slate-200/70 dark:border-slate-700/70">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Download className="w-4 h-4 text-emerald-600" />
+                <span>Status Download &amp; Cache Model Offline (WebGPU / Transformers.js)</span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {aiProvider === 'gemini'
+                  ? 'Disarankan unduh 1 model agar saat internet mati, Cloud AI (Gemini) otomatis beralih ke model ini.'
+                  : 'Model disimpan permanen di cache browser agar Local AI siap dipakai kapan saja tanpa internet.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className={`px-2 py-0.5 rounded-md font-mono font-bold text-[10px] ${
+                  localLlmState.webgpuSupported
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {localLlmState.webgpuSupported === null
+                  ? 'CEK WEBGPU...'
+                  : localLlmState.webgpuSupported
+                  ? 'WEBGPU AKTIF'
+                  : 'WASM FALLBACK'}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-md font-mono font-bold text-[10px] ${
+                  localLlmState.downloadStatus === 'ready'
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                    : localLlmState.downloadStatus === 'downloading'
+                    ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                    : localLlmState.downloadStatus === 'error'
+                    ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                }`}
+              >
+                {localLlmState.downloadStatus === 'ready'
+                  ? 'SIAP OFFLINE (100%)'
+                  : localLlmState.downloadStatus === 'downloading'
+                  ? `MENGUNDUH ${localLlmState.progressPct}%`
+                  : localLlmState.downloadStatus === 'error'
+                  ? 'GAGAL UNDUH'
+                  : 'BELUM DIUNDUH'}
+              </span>
+            </div>
+          </div>
+
+          {/* Pilihan Model Offline WebGPU */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {LOCAL_WEBGPU_MODELS.map((m) => {
+              const isSelected = localWebGpuModel === m.id;
+              const isCached = Boolean(localLlmState.downloadedModels[m.id]);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setLocalWebGpuModel(m.id);
+                    localTransformersLlm.setSelectedModelId(m.id);
+                    if (aiProvider === 'local-ai') {
+                      setAiModel(m.id);
+                    }
+                  }}
+                  className={`p-3 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                    isSelected ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-bold text-[11px] flex items-center gap-1">
+                        <span>{m.shortName}</span>
+                        {m.isSmallestDefault && (
+                          <span
+                            className={`px-1 py-0.2 rounded text-[8.5px] font-mono uppercase ${
+                              isSelected
+                                ? 'bg-white/25 text-white'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                            }`}
+                          >
+                            Auto
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold ${
+                          isSelected
+                            ? 'bg-white/20 text-white'
+                            : isCached
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                            : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {isCached ? 'TERSIMPAN' : m.sizeLabel}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[10.5px] leading-snug ${
+                        isSelected ? 'text-emerald-50' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {m.description}
+                    </p>
+                  </div>
+                  <div
+                    className={`text-[10px] font-mono pt-1 border-t ${
+                      isSelected
+                        ? 'border-white/25 text-emerald-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {m.recommendedFor}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Progress Bar & Status Detail Unduhan */}
+          <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                {localLlmState.downloadStatus === 'ready' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : localLlmState.downloadStatus === 'error' ? (
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                ) : localLlmState.downloadStatus === 'downloading' ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                )}
+                <span>{localLlmState.statusMessage}</span>
+              </span>
+              <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {localLlmState.totalBytes > 0
+                  ? `${formatMegabytes(localLlmState.loadedBytes)} / ${formatMegabytes(localLlmState.totalBytes)} (${localLlmState.progressPct}%)`
+                  : `${localLlmState.progressPct}%`}
+              </span>
+            </div>
+
+            <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  localLlmState.downloadStatus === 'error'
+                    ? 'bg-rose-500'
+                    : localLlmState.downloadStatus === 'ready'
+                    ? 'bg-emerald-500'
+                    : 'bg-blue-500'
+                }`}
+                style={{ width: `${Math.max(localLlmState.downloadStatus === 'not_downloaded' ? 0 : 4, localLlmState.progressPct)}%` }}
+              />
+            </div>
+
+            {localLlmState.currentFile && (
+              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                Berkas: {localLlmState.currentFile}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                ID Model: <code className="font-mono">{localWebGpuModel}</code>
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {localLlmState.downloadedModels[localWebGpuModel] && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={localLlmState.downloadStatus === 'downloading'}
+                      onClick={() => void localTransformersLlm.verifyOrLoadCachedModel(localWebGpuModel)}
+                      className="skeuo-btn-secondary px-3 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Muat / Verifikasi</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={localLlmState.downloadStatus === 'downloading'}
+                      onClick={() => void localTransformersLlm.deleteModel(localWebGpuModel)}
+                      className="skeuo-btn-secondary px-3 py-1.5 rounded-lg text-[11px] text-rose-600 dark:text-rose-400 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus Cache</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={localLlmState.downloadStatus === 'downloading' || !isDeviceOnline}
+                  onClick={() => void localTransformersLlm.downloadModel(localWebGpuModel)}
+                  className="skeuo-btn-primary px-3.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    {localLlmState.downloadStatus === 'downloading'
+                      ? `Mengunduh (${localLlmState.progressPct}%)...`
+                      : localLlmState.downloadedModels[localWebGpuModel]
+                      ? 'Perbarui Model Offline'
+                      : 'Unduh Model Offline'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Intelligent Caching Status & Hot Product Snapshot */}
+          <div className="p-3 rounded-xl bg-white/75 dark:bg-slate-900/75 border border-slate-200/80 dark:border-slate-700/80 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Intelligent Caching (Tanya-Jawab &amp; Info Produk Populer)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] text-slate-600 dark:text-slate-300 tabular-nums">
+                  {aiCacheSnapshot.entriesCount} kueri tersimpan · {aiCacheSnapshot.totalHits} cache hit
+                </span>
+                {(aiCacheSnapshot.entriesCount > 0 || aiCacheSnapshot.hotProducts.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      intelligentAiCache.clearAll();
+                      setAiCacheSnapshot(intelligentAiCache.getSnapshot());
+                    }}
+                    className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  >
+                    Bersihkan Cache
+                  </button>
+                )}
+              </div>
+            </div>
+            {aiCacheSnapshot.hotProducts.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {aiCacheSnapshot.hotProducts.slice(0, 6).map((hp) => (
+                  <span
+                    key={hp.productId}
+                    className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-700 dark:text-slate-200 font-medium"
+                  >
+                    {hp.name} · {hp.currentStock} {hp.unit} ({hp.queryCount}x)
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                Produk yang sering ditanyakan ke AI otomatis disimpan lokal agar jawaban instan (&lt;5ms) walau sinyal tidak stabil atau offline.
+              </p>
+            )}
           </div>
         </div>
 
@@ -2039,8 +2661,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </button>
         </div>
       </form>
+        </div>
+      )}
 
       {/* SECTION 5: SUARA HAPTIK & NOTIFIKASI LATAR BELAKANG */}
+      {settingsTab === 'appearance' && (
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
           <div className="flex items-center gap-2">
@@ -2207,8 +2832,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </div>
         </div>
       </div>
+      )}
 
       {/* SECTION 6: PROFIL TOKO, LOKASI GPS CUACA & PAJAK */}
+      {settingsTab === 'store' && (
       <form
         onSubmit={handleSaveStoreProfile}
         className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-4 text-xs"
@@ -2394,8 +3021,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </button>
         </div>
       </form>
+      )}
 
       {/* SECTION 7: QRIS, BANK, TELEGRAM BOT & WHATSAPP QR */}
+      {settingsTab === 'payments' && (
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-6 text-xs">
         <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
           <div className="flex items-center gap-2">
@@ -2701,8 +3330,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </form>
         </div>
       </div>
+      )}
 
       {/* SECTION 8: GOOGLE DRIVE, GOOGLE SHEETS & LOCAL FOLDER SYNC */}
+      {settingsTab === 'sync' && (
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
           <div className="flex items-center gap-2">
@@ -2850,6 +3481,137 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </div>
         </div>
 
+        {/* Antrean Sinkronisasi Offline (IndexedDB & Batch Server Sync) */}
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Database className="w-4 h-4 text-emerald-600" />
+              <div>
+                <h3 className="font-bold text-slate-900 dark:text-white text-xs">
+                  Antrean Sinkronisasi Offline (IndexedDB &amp; Batch Sync)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Menyimpan perubahan kasir POS, mutasi stok, opname, pembelian &amp; produk di IndexedDB saat offline, lalu mengirimkannya secara batch otomatis saat koneksi stabil.
+                </p>
+              </div>
+            </div>
+            <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-semibold text-[11px]">
+              {queueSnapshot.supportedIndexedDb ? 'IndexedDB Aktif' : 'Penyimpanan Lokal Aktif'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="skeuo-well p-2.5 rounded-xl">
+              <div className="text-[10px] text-slate-500">Menunggu Sync</div>
+              <div className="text-sm font-extrabold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                {queueSnapshot.pendingCount}
+              </div>
+            </div>
+            <div className="skeuo-well p-2.5 rounded-xl">
+              <div className="text-[10px] text-slate-500">Perlu Coba Ulang</div>
+              <div className="text-sm font-extrabold font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                {queueSnapshot.failedCount}
+              </div>
+            </div>
+            <div className="skeuo-well p-2.5 rounded-xl">
+              <div className="text-[10px] text-slate-500">Tersinkron Lokal</div>
+              <div className="text-sm font-extrabold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                {queueSnapshot.syncedCount}
+              </div>
+            </div>
+            <div className="skeuo-well p-2.5 rounded-xl">
+              <div className="text-[10px] text-slate-500">Total Batch Server</div>
+              <div className="text-sm font-extrabold font-mono tabular-nums text-slate-800 dark:text-slate-100">
+                {serverBatchStatus ? serverBatchStatus.totalBatches : 0}
+              </div>
+            </div>
+          </div>
+
+          {(batchSyncMsg || queueSnapshot.lastBatchMessage || queueSnapshot.lastBatchError) && (
+            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] space-y-0.5">
+              <div>{batchSyncMsg || queueSnapshot.lastBatchMessage}</div>
+              {queueSnapshot.lastBatchError && (
+                <div className="text-rose-600 dark:text-rose-400">{queueSnapshot.lastBatchError}</div>
+              )}
+              {queueSnapshot.lastFlushAt && (
+                <div className="text-[10px] font-mono text-slate-400">
+                  Terakhir diproses: {new Date(queueSnapshot.lastFlushAt).toLocaleString('id-ID')}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleFlushOfflineBatchNow}
+              disabled={queueSnapshot.isFlushing}
+              className="skeuo-btn-primary px-3.5 py-2 rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${queueSnapshot.isFlushing ? 'animate-spin' : ''}`} />
+              <span>{queueSnapshot.isFlushing ? 'Mengirim Batch...' : 'Sync Batch Sekarang'}</span>
+            </button>
+            {queueSnapshot.syncedCount > 0 && (
+              <button
+                type="button"
+                onClick={handleClearOfflineSyncedHistory}
+                className="skeuo-btn-secondary px-3 py-2 rounded-lg cursor-pointer"
+              >
+                Bersihkan Riwayat Tersinkron
+              </button>
+            )}
+          </div>
+
+          {queueSnapshot.items.length > 0 && (
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1 pt-1">
+              {queueSnapshot.items.slice(0, 15).map((item) => {
+                const statusBadge =
+                  item.status === 'synced'
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                    : item.status === 'failed'
+                    ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                    : item.status === 'syncing'
+                    ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300';
+                const statusText =
+                  item.status === 'synced'
+                    ? 'Tersinkron'
+                    : item.status === 'failed'
+                    ? 'Gagal'
+                    : item.status === 'syncing'
+                    ? 'Mengirim'
+                    : 'Menunggu';
+                return (
+                  <div
+                    key={item.id}
+                    className="skeuo-well p-2.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {OFFLINE_ENTITY_LABELS[item.entityType] || item.entityType}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${statusBadge}`}>
+                          {statusText}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500">
+                          {new Date(item.createdAt).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300 truncate">{item.summary}</div>
+                      {item.lastError && (
+                        <div className="text-[10px] text-rose-600 dark:text-rose-400">
+                          {item.lastError} (percobaan {item.attempts}x)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Manual Sheet & Webhook */}
         <div className="space-y-2.5">
           <div className="flex gap-2">
@@ -2971,6 +3733,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
                     ? 'Folder Komputer'
                     : log.target === 'google-sheets-webhook'
                     ? 'Google Sheets Webhook'
+                    : log.target === 'offline-batch-queue'
+                    ? 'Antrean Batch Offline (IndexedDB)'
                     : 'Folder Server Lokal';
                 const isOk = log.status === 'success';
                 return (
@@ -3029,6 +3793,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           )}
         </div>
       </div>
+      )}
 
       <WorkspaceConfirmModal
         isOpen={Boolean(cloudPreview)}
@@ -3038,7 +3803,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
         onCancel={() => setCloudPreview(null)}
       />
 
-      {/* SECTION 9: KATEGORI, UNIT & CADANGAN JSON/EXCEL */}
+      {/* SECTION 9: KATEGORI & UNIT */}
+      {settingsTab === 'store' && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
         <div className="glass-card p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
@@ -3115,8 +3881,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           </form>
         </div>
       </div>
+      )}
 
       {/* SECTION 10: BACKUP JSON / EXCEL & INSTALL MULTI-PLATFORM */}
+      {settingsTab === 'sync' && (
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 space-y-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
           <div className="flex items-center gap-2">
@@ -3230,6 +3998,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
           ))}
         </div>
       </div>
+      )}
 
       {/* BOTTOM SECTION: TENTANG MITASTOCK (ABOUT & CREDIT) */}
       <div className="glass-card p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 text-xs">

@@ -290,14 +290,14 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({ onRefresh }) => 
   return (
     <div className="space-y-6">
       {/* Header and Tab Selector */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
             <Truck className="w-5 h-5 text-emerald-600" />
-            <span>Penerimaan Faktur Pembelian & Pemasok</span>
+            <span>Belanja &amp; Pemasok</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Catat pengiriman barang masuk dari supplier, update HPP modal berjalan, dan kelola pengingat belanja
+            Catat faktur barang masuk, daftar belanja menipis, dan kontak pemasok.
           </p>
         </div>
 
@@ -459,7 +459,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({ onRefresh }) => 
                         Rp {p.totalAmount.toLocaleString('id-ID')}
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span className="text-[10px] px-2 py-0.5 rounded font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                           {p.status}
                         </span>
                       </td>
@@ -495,15 +495,15 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({ onRefresh }) => 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span
-                        className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
+                        className={`text-[11px] font-bold uppercase ${
                           t.priority === 'HIGH'
-                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
-                            : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-amber-600 dark:text-amber-400'
                         }`}
                       >
                         Prioritas {t.priority}
                       </span>
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-[10px] text-slate-400 font-mono tabular-nums">
                         {new Date(t.createdAt).toLocaleDateString('id-ID')}
                       </span>
                     </div>
@@ -526,7 +526,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({ onRefresh }) => 
                         storage.deleteTask(t.id);
                         onRefresh();
                       }}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition-colors"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
                       title="Hapus Pengingat"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -536,7 +536,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({ onRefresh }) => 
                       <button
                         type="button"
                         onClick={() => handleConvertTaskToInvoice(t)}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                        className="skeuo-btn-primary px-3 py-1.5 rounded-xl font-semibold text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <span>Posting ke Faktur</span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -565,7 +565,7 @@ export const PurchasingView: React.FC<PurchasingViewProps> = ({ onRefresh }) => 
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-sm text-slate-900 dark:text-white">{sup.name}</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-semibold">
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
                   {sup.status}
                 </span>
               </div>

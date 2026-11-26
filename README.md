@@ -17,15 +17,19 @@ MitaStock adalah aplikasi full-stack offline-first untuk operasional toko ritel 
 - **Efek Suara (< 1 Detik) & Getar Haptic**: Umpan balik audio ringan di bawah 1 detik dan getaran *haptic* saat membuka aplikasi, checkout kasir, menyimpan produk, ekspor Excel, dan notifikasi.
 - **Foto & Kemasan Produk 3D Nyata (`<ProductThumbnail />`)**: Setiap produk tampil di atas panggung etalase 3D berbayangan (*studio pedestal* `size="stage"` dan thumbnail `1:1` berbingkai bevel) lengkap dengan generator kemasan isometrik 3D (kotak karton, botol minuman, karung beras), identifikasi otomatis (`/api/products/identify-image`), serta unggah foto kustom terkompresi.
 
-### 2. Ruang Kerja AI Agent Bersih & Kemampuan Bawaan Lengkap
-- **Tanpa Tombol Konfigurasi yang Menumpuk**: Halaman **AI Agent** berfokus penuh pada percakapan dan eksekusi tugas toko, sedangkan seluruh konfigurasi Skill, MCP, Cron, QRIS/Bot, dan Model AI disatukan secara rapi di halaman **Pengaturan**.
+### 2. Ruang Kerja AI Agent Bersih, Model Lokal Offline, Intelligent Cache & Fallback Dua Arah
+- **Tanpa Tombol Konfigurasi yang Menumpuk**: Halaman **AI Agent** berfokus penuh pada percakapan dan eksekusi tugas toko, sedangkan seluruh konfigurasi Skill, MCP, Cron, QRIS/Bot, dan Mode AI (**Cloud AI Gemini**, **Local AI WebGPU/Transformers.js**, **Built-in Small LLM**, atau **Hybrid Otomatis**) disatukan rapi di halaman **Pengaturan**.
+- **Model AI Kecil Bawaan & WebGPU/Transformers.js Offline (`builtinSmallLlm`, `localTransformersLlm`)**:
+  - Aplikasi menyertakan **Built-in Small LLM** deterministik nol-biaya (`Cactus-Needle-Nano-1.2B`, `Qwen2.5-0.5B-Store`, `SmolLM-135M-Store`) serta runtime browser **Transformers.js / WebGPU** dengan model terkecil yang memadai (**`SmolLM2-135M-Instruct`**) yang otomatis diunduh saat aplikasi pertama kali dibuka maupun saat di-install sebagai PWA.
+  - **Bidirectional Cloud <-> Local Auto-Fallback (`agentHarness`)**: Saat offline, server tidak terjangkau, atau melewati batas respons (15–18 detik), aplikasi otomatis beralih ke **Local AI / Built-in Small LLM** agar tetap menjawab tanpa error timeout 30 detik, lalu otomatis kembali ke **Cloud Gemini** saat perangkat online kembali.
+  - **Intelligent AI Cache (`intelligentAiCache`)**: Menyimpan jawaban & data produk yang sering ditanyakan secara lokal dengan pembatalan cache otomatis (*smart invalidation*) saat stok/produk berubah, mempercepat respons AI meski internet tidak stabil.
 - **Voice Mode (STT/TTS), Berbagi Layar & Kontak**:
   - **Voice ON/OFF**: Perintah suara bahasa Indonesia (`SpeechRecognition`) dan respon suara otomatis (`speechSynthesis`).
   - **Screen Share Multimodal**: Bagikan layar (`getDisplayMedia`) agar AI Agent dapat melihat langsung konteks layar saat membantu memecahkan masalah.
   - **Akses Kontak & Google Workspace**: Pemilih kontak telepon/toko serta izin Google Drive & Google Sheets untuk sinkronisasi cadangan.
 - **Delegasi Sub-Agent, Riset Web & Ekspor Laporan**:
   - **Delegasi Sub-Agent**: Menugaskan sub-agen spesialis (Analis Stok, Riset Harga, Penulis Laporan, Audit Kasir) secara paralel dengan jejak kolaborasi transparan.
-  - **Multi-Turn Function Calling & Hybrid Google Search (`/api/ai/agent-harness`)**: Orkestrasi agen otonom berbasis **@google/genai** *multi-turn tool calling* nyata (menjaga *thought signatures*), penggabungan **Google Search Grounding** + 10+ tool lokal/eksternal (`manage_memory`, `manage_skill`, `manage_mcp_server`, `invoke_mcp_tool`, `execute_sandbox_code`, `webfetch_url`, `manage_cron`, `propose_or_execute_store_action`, `generate_report_document`, `evolve_internal_meta_prompt`), serta transparansi galat nyata tanpa fallback palsu.
+  - **Multi-Turn Function Calling & Hybrid Google Search (`/api/ai/agent-harness`)**: Orkestrasi agen otonom berbasis **@google/genai** *multi-turn tool calling* nyata (menjaga *thought signatures*), penggabungan **Google Search Grounding** + 10+ tool lokal/eksternal (`manage_memory`, `manage_skill`, `manage_mcp_server`, `invoke_mcp_tool`, `execute_sandbox_code`, `webfetch_url`, `manage_cron`, `propose_or_execute_store_action`, `generate_report_document`, `evolve_internal_meta_prompt`).
   - **Memori Persisten Jangka Panjang (`AgentFact`) & Riwayat Tool Tersimpan**: Fakta/preferensi toko tersimpan terstruktur (`storage.saveAgentFact`) dengan panel kelola di `AgentView`, disertakan ke folder lokal (`agents/agent_facts.json`), Google Drive, Sheets (`AgentFacts`), dan Excel, serta menjaga seluruh hasil tool/proposal pesan setelah berpindah halaman.
   - Sinkronisasi **GPS perangkat (`navigator.geolocation`)** ke prakiraan cuaca **Open-Meteo** (`/api/context/weather`) dengan fallback otomatis ke kota & zona waktu toko.
   - Menyapa secara ramah (*Selamat Pagi / Siang / Sore / Malam*), memantau ritme aktivitas harian (*habit drop*), dan menyimpan *Ecosystem Context Checkpoint* agar konteks interaksi tetap utuh.
@@ -43,8 +47,9 @@ MitaStock adalah aplikasi full-stack offline-first untuk operasional toko ritel 
 - Catatan mutasi stok audit-immutable (`INITIAL`, `PURCHASE_RECEIPT`, `SALE`, `IN`, `OUT`, `ADJUSTMENT`, `OPNAME`).
 - Grafik omzet/laba kotor, pencatatan biaya operasional (Laba Bersih Aktual), ekspor Excel 14+ sheet (`.xlsx`), dan backup/restore penuh `.json`.
 
-### 6. Penyimpanan Terorganisir & Shortcut Peluncur Mobile
-- **Folder Lokal Otomatis & Google Drive/Sheets Sync**: Penyimpanan data toko, memori AI, skill, skrip, MCP, cron, dan snapshot CSV terstruktur secara lokal maupun sinkronisasi Google Drive/Sheets.
+### 6. Antrean Sinkronisasi Offline (IndexedDB), Penyimpanan Lokal & Google Workspace
+- **Antrean IndexedDB & Auto-Batch Sync (`offlineSyncQueue`, `POST /api/sync/batch`)**: Seluruh transaksi kasir POS, mutasi stok, stock opname, faktur belanja, perubahan produk, dan biaya yang dicatat saat offline disimpan aman di **IndexedDB** (`mitastock_offline_queue_db`), lalu diverifikasi kestabilan server (`/api/health`) dan dikirim secara *batch* (maks. 25 item/chunk, idempoten dengan `idempotencyKey`) otomatis saat koneksi kembali stabil.
+- **Folder Lokal Otomatis & Google Drive/Sheets Sync**: Penyimpanan data toko, memori AI, skill, skrip, MCP, cron, log batch, dan snapshot CSV terstruktur secara lokal maupun sinkronisasi Google Drive/Sheets.
 - **Shortcut Peluncur Mobile & Android (`shortcuts.xml`)**: Dukungan ikon pintasan langsung ke **AI Agent**, **Kasir POS**, dan **Cek Stok** baik di PWA maupun aplikasi Android.
 
 ---
@@ -67,6 +72,7 @@ MitaStock adalah aplikasi full-stack offline-first untuk operasional toko ritel 
 | `/api/agent/webfetch` | `POST` | Pengambilan konten halaman web publik dengan validasi & anti-SSRF |
 | `/api/mcp/discover` & `/api/mcp/call` | `POST` | Penemuan & pemanggilan 7 tool MCP bawaan (`habit_diagnostics`, `weather_demand_forecast`, `store_kpi_snapshot`, `sales_analytics`, `search_catalog`, `low_stock_alert`, `thin_margin_audit`) serta server MCP eksternal |
 | `/api/workspace/local-sync` & `local-status` | `POST`/`GET` | Sinkronisasi & inspeksi folder kerja lokal terstruktur |
+| `/api/sync/batch` & `/api/sync/batch-status` | `POST`/`GET` | Sinkronisasi batch idempoten untuk antrean offline IndexedDB (kasir, mutasi stok, opname, pembelian, produk, biaya) & status riwayat batch |
 | `/api/sync/validate-sheet` & `google-sheets` | `POST` | Validasi & pengiriman data cadangan ke Google Sheets Apps Script |
 | `/api/telegram/test-bot` | `POST` | Uji pengiriman notifikasi Bot Telegram pemilik toko |
 

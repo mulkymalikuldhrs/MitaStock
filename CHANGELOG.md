@@ -6,23 +6,23 @@ Seluruh perubahan penting pada aplikasi **MitaStock** didokumentasikan pada berk
 
 ---
 
-## [v2.3.0] — 2026-11-18
+## [v2.3.0] — 2026-11-26
 
-### Perbaikan Menyeluruh, Refactor AI Agent Nyata & Navigasi Mengikuti Gulir
-- **AI Agent Harness Multi-Turn Function Calling & Hybrid Tools (`server.ts`, `agentHarness.ts`)**:
-  - Mengganti skema JSON statis dengan orkestrasi *multi-turn Function Calling* nyata menggunakan `@google/genai` (menjaga *thought signatures* dan menggabungkan **Google Search Grounding** + tool internal toko dalam satu siklus).
-  - Menuntaskan seluruh aksi eksekusi ekosistem ("Capable of Everything") pada `executeStoreAction`: `DELETE_PRODUCT`, `STOCK_OPNAME`, `CREATE_PURCHASE`, `ADD_EXPENSE`, `UPDATE_THEME`, `ADD_DASHBOARD_WIDGET`, dan `TOGGLE_DASHBOARD_WIDGET`, serta menyatukan eksekusi aksi dari `NotificationDrawer`.
-  - Menghapus fallback palsu (`{ fallback: true }`) saat API gagal dan menggantinya dengan pelaporan status HTTP/galat yang jujur disertai tombol **Coba Lagi** di `AgentView`.
-- **Memori Persisten Jangka Panjang (`AgentFact`), 7 Tool MCP & Presistensi Hasil Chat**:
-  - Menambahkan penyimpanan permanen `AgentFact` (`storage.ts`, sheet Excel `AgentFacts`, tab Google Sheets `AgentFacts`, dan berkas `agents/agent_facts.json`), beserta laci kelola **Memori Persisten** langsung di `AgentView`.
-  - Menyimpan seluruh hasil tool/proposal pesan (`AgentMemory.outcome` & `executedProposalResult`) agar tidak hilang saat berpindah halaman.
-  - Memperluas MCP bawaan (`mcp-mitastock-core` v2.3.0) menjadi 7 tool aktif: `store_kpi_snapshot`, `low_stock_alert`, `thin_margin_audit`, `habit_diagnostics`, `weather_demand_forecast`, `sales_analytics`, dan `search_catalog`.
-- **Bilah Atas & Dock Bawah Mengikuti Arah Scroll (`Topbar`, `BottomDock`, `index.css`)**:
-  - Mengubah `Topbar` menjadi `sticky top-0 z-40` adaptif dan `BottomDock` (`fixed` `z-50` + *safe-area inset* & perbaikan konteks tumpukan CSS) agar keduanya aktif mengikuti arah gulir atas/bawah dan tidak tenggelam, lengkap dengan tombol cepat **↑ Atas**.
-- **Perbaikan Widget Beranda, Zona Waktu Lokal & Poles Skeuomorphism (`DashboardView`, `AnalyticsView`, `ReportsView`, `PurchasingView`, `SettingsView`)**:
-  - Menambahkan sinkronisasi `refreshTrigger` widget Beranda secara real-time, rendering penuh mode `period-compare` & progress bar `product-compare` pada `addon-chart`, serta proteksi `isSafeHttpUrl`.
-  - Menyeragamkan seluruh tanggal laporan, grafik tren, dasbor, dan nama cadangan memakai zona waktu lokal (`src/core/dateUtils.ts`) tanpa pergeseran hari UTC tengah malam.
-  - Menyelesaikan konsistensi tombol dan panel `.skeuo-btn-primary`, `.skeuo-btn-secondary`, dan `.skeuo-well` di seluruh halaman.
+### AI Lokal Offline, Intelligent Cache, Fallback Dua Arah & Antrean Batch Sync IndexedDB
+- **Antrean Sinkronisasi Offline IndexedDB & Auto-Batch Server Sync (`offlineSyncQueue.ts`, `storage.ts`, `server.ts`, `App.tsx`, `Topbar.tsx`, `SettingsView.tsx`, `PosCashierView.tsx`, `StockLedgerView.tsx`)**:
+  - Seluruh transaksi kasir (`POS_SALE`), mutasi stok (`STOCK_MOVEMENT`), audit fisik (`STOCK_OPNAME`), pembelian faktur (`PURCHASE_RECEIPT`), perubahan produk/harga/status (`PRODUCT_UPSERT`, `PRODUCT_PRICE`, `PRODUCT_STATUS`), dan biaya usaha (`EXPENSE_RECORD`) saat offline kini disimpan persisten ke **IndexedDB** (`mitastock_offline_queue_db`).
+  - Saat koneksi kembali online, aplikasi memverifikasi kestabilan server (`/api/health`) lalu mengirim perubahan dalam batch terukur (maks. 25 item/chunk) secara idempoten ke `POST /api/sync/batch` dengan deduplikasi `idempotencyKey`, dilengkapi indikator antrean di `Topbar`, banner status di `App.tsx` & `PosCashierView.tsx`, serta panel kelola & audit di `SettingsView.tsx` (`GET /api/sync/batch-status`).
+- **Model AI Kecil Bawaan, WebGPU/Transformers.js & Auto-Download Pertama Buka (`builtinSmallLlm.ts`, `localTransformersLlm.ts`, `SettingsView.tsx`)**:
+  - Menambahkan mode pilihan AI di Pengaturan antara **Cloud AI (Gemini)**, **Local AI (WebGPU / Transformers.js)**, **Built-in Small LLM**, dan **Otomatis (Cloud <-> Local)** lengkap dengan indikator unduhan model offline.
+  - Menetapkan `SmolLM2-135M-Instruct` sebagai model lokal terkecil yang memadai dan otomatis diunduh saat aplikasi pertama kali dibuka maupun saat instalasi PWA (dengan fallback instan ke `Cactus-Needle-Nano-1.2B` / `builtinSmallLlm` agar biaya billing nol saat offline).
+- **Bidirectional Cloud <-> Local Auto-Fallback & Penghapusan Timeout 30 Detik (`server.ts`, `agentHarness.ts`, `AgentView.tsx`)**:
+  - Menerapkan batas waktu eksekusi 15 detik di `server.ts` dan 18 detik di klien sehingga perangkat otomatis beralih antara **Cloud Gemini** (saat online & terjangkau) dan **Local AI / Built-in Small LLM** (saat offline, server sibuk, atau melewati deadline), menghilangkan error timeout 30 detik serta menampilkan pemberitahuan fallback yang jernih.
+- **Intelligent Caching Layer untuk Kueri AI Umum (`intelligentAiCache.ts`)**:
+  - Menyimpan cache jawaban & ringkasan produk/stok/penjualan yang sering diminta secara lokal dengan pembatalan selektif otomatis (*smart invalidation*) ketika produk, kasir, atau mutasi stok berubah.
+- **AI Agent Harness Multi-Turn Function Calling & Memori Persisten `AgentFact` (`server.ts`, `agentHarness.ts`, `AgentView.tsx`)**:
+  - Orkestrasi *multi-turn Function Calling* nyata berbasis `@google/genai` (menjaga *thought signatures*, **Google Search Grounding**, dan 7 tool MCP bawaan `mcp-mitastock-core`), eksekusi aksi toko penuh (`DELETE_PRODUCT`, `STOCK_OPNAME`, `CREATE_PURCHASE`, `ADD_EXPENSE`, `UPDATE_THEME`, `ADD_DASHBOARD_WIDGET`, `TOGGLE_DASHBOARD_WIDGET`), serta penyimpanan permanen `AgentFact` & hasil proposal chat.
+- **Bilah Atas & Dock Bawah Mengikuti Arah Gulir + Poles Skeuomorphism (`Topbar`, `BottomDock`, `DashboardView`, `AnalyticsView`, `ReportsView`, `dateUtils.ts`)**:
+  - `Topbar` (`sticky top-0`) dan `BottomDock` (`fixed z-50` dengan *safe-area inset* & tombol **↑ Atas**) merespons arah gulir atas/bawah, disertai sinkronisasi `refreshTrigger` widget Beranda, rendering lengkap `addon-chart`, zona waktu lokal konsisten (`dateUtils.ts`), dan konsistensi komponen skeuomorphism.
 
 ---
 

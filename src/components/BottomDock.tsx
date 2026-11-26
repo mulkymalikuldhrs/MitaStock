@@ -26,6 +26,7 @@ import {
   ArrowDown,
   Trash2,
   SlidersHorizontal,
+  MoreHorizontal,
 } from 'lucide-react';
 import { useTheme } from '../core/useTheme';
 import { storage } from '../core/storage';
@@ -105,6 +106,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const dockConfig = settings.dockConfig || { builtInItems: [], customItems: [] };
 
   const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newActionType, setNewActionType] = useState<CustomDockItem['actionType']>('agent-prompt');
   const [newTarget, setNewTarget] = useState('');
@@ -113,6 +115,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   const [scrollDir, setScrollDir] = useState<'up' | 'down'>('up');
   const [isHovered, setIsHovered] = useState(false);
   const lastScrollYRef = useRef(0);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onScroll = () => {
@@ -129,11 +132,28 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    if (!isMoreOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setIsMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isMoreOpen]);
+
   const orderedBuiltIns = [...(dockConfig.builtInItems || [])]
     .filter((item) => item.id in BUILTIN_META)
     .sort((a, b) => a.order - b.order);
 
   const visibleBuiltIns = orderedBuiltIns.filter((item) => item.enabled || item.id === 'settings');
+  const CORE_DAILY_IDS = new Set<string>(['dashboard', 'pos', 'products', 'stock', 'agent']);
+  const primaryDockItems = visibleBuiltIns.filter((item) => CORE_DAILY_IDS.has(item.id)).slice(0, 5);
+  const secondaryDockItems = visibleBuiltIns.filter(
+    (item) => !primaryDockItems.some((p) => p.id === item.id)
+  );
+  const isSecondaryActive = secondaryDockItems.some((item) => item.id === activeTab);
   const visibleCustomItems = [...(dockConfig.customItems || [])]
     .filter((c) => c.enabled)
     .sort((a, b) => a.order - b.order);
@@ -225,25 +245,118 @@ export const BottomDock: React.FC<BottomDockProps> = ({
     }
   };
 
-  const isCompactDock = scrollDir === 'down' && scrollY > 120 && !isHovered && !isCustomizeOpen;
+  const isCompactDock =
+    scrollDir === 'down' && scrollY > 120 && !isHovered && !isCustomizeOpen && !isMoreOpen;
 
   return (
     <>
       <nav
+        ref={moreMenuRef}
         aria-label="Navigasi Utama Dock Bawah"
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
-        className={`fixed left-1/2 -translate-x-1/2 z-40 max-w-[97vw] transition-transform duration-200 no-print ${
-          isCompactDock ? 'scale-[0.96] opacity-95' : 'scale-100 opacity-100'
+        className={`fixed left-1/2 -translate-x-1/2 z-40 max-w-[96vw] transition-transform duration-200 no-print ${
+          isCompactDock ? 'scale-[0.97] opacity-95' : 'scale-100 opacity-100'
         }`}
       >
+        {/* Popover Menu for Secondary Pages & Quick Tools */}
+        {isMoreOpen && (
+          <div className="mb-2.5 ml-auto w-64 glass-card rounded-2xl p-2 shadow-2xl space-y-1 animate-in fade-in duration-150">
+            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Menu Lainnya
+            </div>
+            {secondaryDockItems.map((item) => {
+              const meta = BUILTIN_META[item.id as ActiveTab];
+              if (!meta) return null;
+              const Icon = meta.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    feedbackAudio.playTap();
+                    setActiveTab(item.id as ActiveTab);
+                    setIsMoreOpen(false);
+                  }}
+                  className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'skeuo-btn-primary'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{meta.fullTitle}</span>
+                </button>
+              );
+            })}
+
+            {visibleCustomItems.length > 0 && (
+              <>
+                <div className="h-px bg-slate-200/70 dark:bg-slate-800 my-1" />
+                {visibleCustomItems.map((cItem) => {
+                  const CIcon = renderCustomIcon(cItem.iconName);
+                  return (
+                    <button
+                      key={cItem.id}
+                      type="button"
+                      onClick={() => {
+                        handleRunCustomItem(cItem);
+                        setIsMoreOpen(false);
+                      }}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 cursor-pointer"
+                    >
+                      <CIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>{cItem.label}</span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+
+            <div className="h-px bg-slate-200/70 dark:bg-slate-800 my-1" />
+
+            <button
+              type="button"
+              onClick={() => {
+                feedbackAudio.playTap();
+                toggleTheme();
+              }}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                {currentTheme === 'dark' ? (
+                  <Moon className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Sun className="w-4 h-4 text-amber-500" />
+                )}
+                <span>{currentTheme === 'dark' ? 'Mode Gelap Aktif' : 'Mode Terang Aktif'}</span>
+              </span>
+              <span className="text-[10px] text-slate-400">Ganti</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                feedbackAudio.playTap();
+                setIsMoreOpen(false);
+                setIsCustomizeOpen(true);
+              }}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <span>Atur Tombol Dock</span>
+            </button>
+          </div>
+        )}
+
         <div
-          className={`glass-card rounded-2xl flex items-center gap-1 overflow-x-auto no-scrollbar transition-all duration-200 ${
-            isCompactDock ? 'px-1.5 py-1 shadow-lg' : 'px-2 py-1.5 shadow-xl'
+          className={`glass-card rounded-2xl flex items-center gap-1 transition-all duration-200 ${
+            isCompactDock ? 'px-1.5 py-1 shadow-lg' : 'px-1.5 sm:px-2 py-1.5 shadow-xl'
           }`}
         >
-          {visibleBuiltIns.map((item) => {
+          {primaryDockItems.map((item) => {
             const meta = BUILTIN_META[item.id as ActiveTab];
             if (!meta) return null;
             const Icon = meta.icon;
@@ -256,16 +369,17 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 type="button"
                 onClick={() => {
                   feedbackAudio.playTap();
+                  setIsMoreOpen(false);
                   setActiveTab(item.id as ActiveTab);
                 }}
                 title={meta.fullTitle}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative min-h-[44px] px-2.5 sm:px-3.5 py-1.5 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
-                    ? 'skeuo-btn-primary -translate-y-0.5'
+                    ? 'skeuo-btn-primary'
                     : meta.isAgent
-                      ? 'skeuo-btn-secondary text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
-                      : 'skeuo-btn-secondary'
+                      ? 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
                 }`}
               >
                 <Icon
@@ -277,12 +391,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                         : 'text-slate-600 dark:text-slate-300'
                   }`}
                 />
-                <span className="hidden md:inline">{meta.label}</span>
-                <span className="md:hidden text-[11px]">{meta.label}</span>
+                <span className="text-[10px] sm:text-xs leading-none">{meta.label}</span>
 
                 {badge !== undefined && (
                   <span
-                    className={`px-1.5 py-0.2 rounded text-[10px] font-mono tabular-nums font-bold ${
+                    className={`px-1 py-0.2 rounded text-[9px] font-mono tabular-nums font-bold ${
                       isActive ? 'bg-white text-emerald-800' : 'bg-rose-600 text-white'
                     }`}
                   >
@@ -293,59 +406,29 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             );
           })}
 
-          {visibleCustomItems.length > 0 && (
-            <div className="w-px h-6 bg-slate-300/70 dark:bg-slate-700/80 mx-0.5 shrink-0" />
-          )}
-
-          {visibleCustomItems.map((cItem) => {
-            const CIcon = renderCustomIcon(cItem.iconName);
-            return (
-              <button
-                key={cItem.id}
-                type="button"
-                onClick={() => handleRunCustomItem(cItem)}
-                title={`Tombol Kustom: ${cItem.label}`}
-                className="min-h-[40px] px-2.5 py-1.5 rounded-xl skeuo-btn-secondary flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <CIcon className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{cItem.label}</span>
-              </button>
-            );
-          })}
-
           <div className="w-px h-6 bg-slate-300/70 dark:bg-slate-700/80 mx-0.5 shrink-0" />
 
           <button
             type="button"
             onClick={() => {
               feedbackAudio.playTap();
-              setIsCustomizeOpen(true);
+              setIsMoreOpen((v) => !v);
             }}
-            title="Atur & Tambah Tombol Dock"
-            aria-label="Kustomisasi Bottom Dock"
-            className="min-h-[40px] min-w-[38px] px-2 py-1.5 rounded-xl skeuo-btn-secondary flex items-center justify-center shrink-0 cursor-pointer"
+            title="Menu Lainnya: Belanja, Grafik, Laporan, Tema & Pengaturan"
+            aria-expanded={isMoreOpen}
+            className={`min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+              isSecondaryActive || isMoreOpen
+                ? 'skeuo-btn-primary'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
+            }`}
           >
-            <SlidersHorizontal className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+            <MoreHorizontal className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] sm:text-xs leading-none">
+              {isSecondaryActive ? BUILTIN_META[activeTab]?.label || 'Lainnya' : 'Lainnya'}
+            </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              feedbackAudio.playTap();
-              toggleTheme();
-            }}
-            title={currentTheme === 'dark' ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
-            aria-label="Ganti Tema Terang atau Gelap"
-            className="min-h-[40px] min-w-[38px] px-2 py-1.5 rounded-xl skeuo-btn-secondary flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            {currentTheme === 'dark' ? (
-              <Moon className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Sun className="w-4 h-4 text-amber-500" />
-            )}
-          </button>
-
-          {scrollY > 220 && (
+          {scrollY > 240 && (
             <button
               type="button"
               onClick={() => {
@@ -354,10 +437,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               }}
               title="Gulir Kembali ke Atas"
               aria-label="Kembali ke Atas"
-              className="min-h-[40px] px-2.5 py-1.5 rounded-xl skeuo-btn-primary flex items-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] min-w-[44px] px-2 py-1.5 rounded-xl skeuo-btn-secondary flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <ArrowUp className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Atas</span>
+              <ArrowUp className="w-4 h-4" />
             </button>
           )}
         </div>

@@ -132,13 +132,13 @@ export const ReportsView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header and Period Filter */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Laporan Keuangan & Omzet Toko
+            Laporan Keuangan
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Pantau omzet penjualan, modal HPP, keuntungan bersih, sampai nilai barang di gudang dengan gampang.
+            Ringkasan omzet, HPP, biaya operasional, dan laba bersih toko.
           </p>
         </div>
 
@@ -147,34 +147,34 @@ export const ReportsView: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsExpenseModalOpen(true)}
-            className="skeuo-btn-secondary px-3 py-2 rounded-xl text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-secondary min-h-[38px] px-3 py-2 rounded-xl text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Catat Pengeluaran</span>
+            <span>Catat Biaya</span>
           </button>
 
           <button
             type="button"
             onClick={() => ExportEngine.exportToExcel14Sheets()}
-            className="skeuo-btn-secondary px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-secondary min-h-[38px] px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Excel 14+ Sheet</span>
+            <span>Excel</span>
           </button>
 
           <button
             type="button"
             onClick={() => ExportEngine.shareToWhatsApp()}
-            className="skeuo-btn-secondary px-3 py-2 rounded-xl text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-secondary min-h-[38px] px-3 py-2 rounded-xl text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5" />
-            <span>Kirim WhatsApp</span>
+            <span>WhatsApp</span>
           </button>
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="skeuo-btn-primary px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-primary min-h-[38px] px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Cetak PDF</span>
@@ -318,7 +318,7 @@ export const ReportsView: React.FC = () => {
             <p>Transaksi kasir POS akan otomatis tercatat dan dianalisis di sini.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto skeuo-well rounded-xl p-1">
+          <div className="overflow-x-auto rounded-xl border border-slate-200/70 dark:border-slate-800/70">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-100/70 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 font-semibold border-b border-slate-200/80 dark:border-slate-800/80">
                 <tr>

@@ -21,6 +21,7 @@ import { storage } from '../core/storage';
 import { useTheme } from '../core/useTheme';
 import { MovementType, StockMovement } from '../types';
 import { feedbackAudio } from '../core/feedbackAudio';
+import { offlineSyncQueue } from '../core/offlineSyncQueue';
 
 interface StockLedgerViewProps {
   onRefresh: () => void;
@@ -72,9 +73,12 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
         return;
       }
 
+      const offlineSuffix = !offlineSyncQueue.isDeviceOnline()
+        ? ' (Masuk antrean IndexedDB untuk batch sync saat online)'
+        : '';
       setFeedbackMsg({
         type: 'success',
-        text: `Stock Opname berhasil dicatat! Selisih: ${res.diff > 0 ? '+' : ''}${res.diff} ${prod.unit}. Saldo fisik disesuaikan menjadi ${physicalCountInput} ${prod.unit}.`,
+        text: `Stock Opname berhasil dicatat! Selisih: ${res.diff > 0 ? '+' : ''}${res.diff} ${prod.unit}. Saldo fisik disesuaikan menjadi ${physicalCountInput} ${prod.unit}.${offlineSuffix}`,
       });
     } else {
       if (!quantityInput || quantityInput <= 0) {
@@ -95,9 +99,12 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
         return;
       }
 
+      const offlineSuffix = !offlineSyncQueue.isDeviceOnline()
+        ? ' (Masuk antrean IndexedDB untuk batch sync saat online)'
+        : '';
       setFeedbackMsg({
         type: 'success',
-        text: `Mutasi ${activeForm} berhasil diposting! Saldo baru ${prod.name}: ${res.movement?.balanceAfter} ${prod.unit}.`,
+        text: `Mutasi ${activeForm} berhasil diposting! Saldo baru ${prod.name}: ${res.movement?.balanceAfter} ${prod.unit}.${offlineSuffix}`,
       });
     }
 
@@ -125,13 +132,13 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
   return (
     <div className="space-y-6">
       {/* Title & Action Buttons */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Catatan Keluar Masuk Barang (Buku Stok)
+            Catatan Stok
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Semua pergerakan barang masuk, terjual, rusak, atau cek fisik tercatat rapi dan otomatis di sini.
+            Barang masuk, keluar, penjualan kasir, dan cek fisik otomatis tercatat di sini.
           </p>
         </div>
 
@@ -144,10 +151,10 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
               setSelectedProductId(activeProducts[0]?.id || '');
               setFeedbackMsg(null);
             }}
-            className="skeuo-btn-primary px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-primary min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <PlusCircle className="w-3.5 h-3.5" />
-            <span>Stok Masuk (In)</span>
+            <span>Stok Masuk</span>
           </button>
 
           <button
@@ -157,10 +164,10 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
               setSelectedProductId(activeProducts[0]?.id || '');
               setFeedbackMsg(null);
             }}
-            className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-secondary min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <MinusCircle className="w-3.5 h-3.5" />
-            <span>Stok Keluar (Out)</span>
+            <span>Stok Keluar</span>
           </button>
 
           <button
@@ -172,10 +179,10 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
               if (p) setPhysicalCountInput(p.currentStock);
               setFeedbackMsg(null);
             }}
-            className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 flex items-center gap-1.5 cursor-pointer"
+            className="skeuo-btn-secondary min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
-            <span>Stock Opname Fisik</span>
+            <span>Opname Fisik</span>
           </button>
         </div>
       </div>
@@ -371,7 +378,7 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
         </div>
 
         {/* Ledger Table */}
-        <div className="skeuo-well overflow-x-auto rounded-2xl border border-slate-200/70 dark:border-slate-800/70">
+        <div className="overflow-x-auto rounded-xl border border-slate-200/70 dark:border-slate-800/70">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-100/70 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 font-semibold border-b border-slate-200/80 dark:border-slate-800/80">
               <tr>
@@ -418,16 +425,16 @@ export const StockLedgerView: React.FC<StockLedgerViewProps> = ({ onRefresh }) =
 
                       <td className="py-2.5 px-3.5 whitespace-nowrap">
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                          className={`text-[11px] font-bold ${
                             mov.movementType === 'SALE'
-                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                              ? 'text-blue-700 dark:text-blue-300'
                               : mov.movementType === 'PURCHASE_RECEIPT'
-                              ? 'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300'
+                              ? 'text-teal-700 dark:text-teal-300'
                               : mov.movementType === 'OPNAME'
-                              ? 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300'
+                              ? 'text-purple-700 dark:text-purple-300'
                               : isPositive
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                              : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : 'text-rose-700 dark:text-rose-300'
                           }`}
                         >
                           {mov.movementType}

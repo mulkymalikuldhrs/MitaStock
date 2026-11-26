@@ -33,6 +33,9 @@ import {
   AlertTriangle,
   Plus,
   Cpu,
+  Wifi,
+  WifiOff,
+  Cloud,
 } from 'lucide-react';
 import { storage } from '../core/storage';
 import { useTheme } from '../core/useTheme';
@@ -42,6 +45,7 @@ import {
   AutonomousTurnOutcome,
   ContactDirectoryEntry,
 } from '../core/agentHarness';
+import { localTransformersLlm } from '../core/localTransformersLlm';
 import { habitEngine } from '../core/habitEngine';
 import { ExportEngine } from '../core/export';
 import { AgentFact, AgentMemory, AgentReportExport, EcosystemContextCheckpoint } from '../types';
@@ -313,11 +317,18 @@ export const AgentView: React.FC<AgentViewProps> = ({
     factsCount: storage.getAgentFacts().length,
   }));
 
+  const [routeStatus, setRouteStatus] = useState(() => agentHarness.getActiveRouteStatus());
+  const [localDownloadPct, setLocalDownloadPct] = useState<number | null>(() => {
+    const s = localTransformersLlm.getState();
+    return s.downloadStatus === 'downloading' ? s.progressPct : null;
+  });
+
   const refreshCapabilityCounts = () => {
     const latestMems = storage.getAgentMemories();
     setMessages(latestMems);
     setAgentFacts(storage.getAgentFacts());
     setEcoContext(habitEngine.getCompactedEcosystemContext(false));
+    setRouteStatus(agentHarness.getActiveRouteStatus());
     setOutcomesByMsgId((prev) => {
       const next = { ...prev };
       latestMems.forEach((m) => {
@@ -352,11 +363,17 @@ export const AgentView: React.FC<AgentViewProps> = ({
 
   useEffect(() => {
     const unsubAgent = agentHarness.subscribe(refreshCapabilityCounts);
+    const unsubLocalLlm = localTransformersLlm.subscribe(() => {
+      setRouteStatus(agentHarness.getActiveRouteStatus());
+      const st = localTransformersLlm.getState();
+      setLocalDownloadPct(st.downloadStatus === 'downloading' ? st.progressPct : null);
+    });
     const unsubHabit = habitEngine.subscribe(() => {
       setEcoContext(habitEngine.getCompactedEcosystemContext(false));
     });
     return () => {
       unsubAgent();
+      unsubLocalLlm();
       unsubHabit();
       stopScreenShare();
       stopVoiceSession();
@@ -677,177 +694,101 @@ export const AgentView: React.FC<AgentViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Clean Top Header Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
+      {/* Single Calm Workspace Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
-            <Bot className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            <span>AI Agent Pintar ({settings.storeName})</span>
+            <Bot className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Asisten AI Toko</span>
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-            <span>
-              WebFetch, Tulis Kode, Riset Web, Multi-Agent & Memori Persisten aktif otomatis
+          <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+            <span className="inline-flex items-center gap-1">
+              {routeStatus.online ? (
+                <Wifi className="w-3 h-3 text-emerald-600" />
+              ) : (
+                <WifiOff className="w-3 h-3 text-amber-600" />
+              )}
+              <span>{routeStatus.online ? 'Online' : 'Offline'}</span>
             </span>
-            <span className="hidden sm:inline">·</span>
-            <span className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400">
-              {activeCapabilities.skillsCount} skill · {activeCapabilities.mcpCount} MCP ·{' '}
-              {activeCapabilities.scriptsCount} skrip · {activeCapabilities.cronCount} cron ·{' '}
-              {activeCapabilities.factsCount} memori
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => {
+                feedbackAudio.playTap();
+                const curr = storage.getSettings().aiConfig;
+                const order: Array<'gemini' | 'local-ai' | 'hybrid' | 'builtin-slm'> = [
+                  'gemini',
+                  'local-ai',
+                  'hybrid',
+                  'builtin-slm',
+                ];
+                const idx = order.indexOf(curr.provider as any);
+                const nextProvider = order[(idx + 1) % order.length];
+                const localModelId =
+                  curr.localWebGpuModel || 'HuggingFaceTB/SmolLM2-135M-Instruct';
+                storage.saveSettings({
+                  aiConfig: {
+                    ...curr,
+                    provider: nextProvider,
+                    model:
+                      nextProvider === 'gemini'
+                        ? 'gemini-4-hydrogen'
+                        : nextProvider === 'local-ai'
+                        ? localModelId
+                        : curr.builtinModel || 'cactus-needle-nano-v1',
+                  },
+                });
+                setRouteStatus(agentHarness.getActiveRouteStatus());
+                setAgentNotice(
+                  nextProvider === 'gemini'
+                    ? 'Mode AI: Cloud AI (Gemini) — otomatis fallback ke model lokal saat offline.'
+                    : nextProvider === 'local-ai'
+                    ? `Mode AI: Local AI (${localTransformersLlm.getShortName(localModelId)}) — fallback ke Cloud jika belum siap.`
+                    : nextProvider === 'hybrid'
+                    ? 'Mode AI: Auto Hemat Billing.'
+                    : 'Mode AI: Cactus-Needle Built-in (100% Offline).'
+                );
+                if (onRefresh) onRefresh();
+              }}
+              className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+              title="Klik untuk ganti mode AI"
+            >
+              <Cpu className="w-3 h-3" />
+              <span>{routeStatus.label}</span>
+            </button>
+            {localDownloadPct !== null && (
+              <>
+                <span>·</span>
+                <span className="font-mono text-sky-700 dark:text-sky-300 inline-flex items-center gap-1 tabular-nums">
+                  <Download className="w-3 h-3 animate-bounce" />
+                  <span>Unduh {localDownloadPct}%</span>
+                </span>
+              </>
+            )}
+            <span className="hidden md:inline">·</span>
+            <span className="hidden md:inline tabular-nums">
+              {ecoContext.city}
+              {ecoContext.weather ? ` ${ecoContext.weather.temperatureC}°C` : ''}
             </span>
-          </p>
+          </div>
         </div>
 
-        {/* Clean Built-in Hardware & Config Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Persistent Memory Drawer Toggle */}
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
               feedbackAudio.playTap();
               setIsFactsOpen((v) => !v);
             }}
-            className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               isFactsOpen ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
             }`}
-            title="Lihat & kelola memori fakta jangka panjang agen"
+            title="Memori fakta toko"
           >
             <Brain className="w-3.5 h-3.5 text-emerald-600" />
             <span>Memori ({agentFacts.length})</span>
           </button>
 
-          {/* Voice Mode ON / OFF */}
-          <button
-            type="button"
-            onClick={toggleVoiceMode}
-            className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${
-              isVoiceActive ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
-            }`}
-            title="Aktifkan perintah suara & asisten berbicara"
-          >
-            {isVoiceActive ? <Mic className="w-3.5 h-3.5 animate-pulse" /> : <MicOff className="w-3.5 h-3.5" />}
-            <span>{isVoiceActive ? (isListeningMic ? 'Mendengarkan...' : 'Suara ON') : 'Suara OFF'}</span>
-          </button>
-
-          {isVoiceActive && (
-            <button
-              type="button"
-              onClick={() => setVoiceTtsEnabled((v) => !v)}
-              className="skeuo-btn-secondary p-1.5 rounded-xl cursor-pointer"
-              title={voiceTtsEnabled ? 'Bisukan suara balasan' : 'Nyalakan suara balasan'}
-            >
-              {voiceTtsEnabled ? <Volume2 className="w-4 h-4 text-emerald-600" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
-            </button>
-          )}
-
-          {/* Screen Share Toggle */}
-          <button
-            type="button"
-            onClick={toggleScreenShare}
-            className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${
-              isScreenSharing ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
-            }`}
-            title="Bagikan layar supaya AI Agent bisa bantu langsung"
-          >
-            {isScreenSharing ? <MonitorOff className="w-3.5 h-3.5" /> : <MonitorUp className="w-3.5 h-3.5 text-emerald-600" />}
-            <span>{isScreenSharing ? 'Stop Layar' : 'Bagikan Layar'}</span>
-          </button>
-
-          {/* Phone & Store Contacts */}
-          <button
-            type="button"
-            onClick={handleOpenPhoneContacts}
-            className="skeuo-btn-secondary px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
-            title="Akses kontak telepon, supplier & pelanggan"
-          >
-            <Users className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Kontak</span>
-          </button>
-
-          {/* Shortcut to Settings Skills & MCP */}
-          {onNavigateTab && (
-            <button
-              type="button"
-              onClick={() => onNavigateTab('settings')}
-              className="skeuo-btn-secondary px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
-              title="Atur Skills, Custom MCP, Model AI, Telegram & WhatsApp di Pengaturan"
-            >
-              <Sliders className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Skills &amp; MCP</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Context Greeting + GPS Weather Strip */}
-      <div className="px-4 py-2.5 rounded-xl glass-card flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-700 dark:text-slate-300">
-          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-            {ecoContext.greeting}!
-          </span>
-          <span className="text-slate-300 dark:text-slate-600">·</span>
-          <span className="inline-flex items-center gap-1 tabular-nums">
-            <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{ecoContext.city}</span>
-            <span>({ecoContext.localTimeStr})</span>
-          </span>
-          {ecoContext.weather && (
-            <>
-              <span className="text-slate-300 dark:text-slate-600">·</span>
-              <span className="tabular-nums">
-                {ecoContext.weather.conditionLabel} {ecoContext.weather.temperatureC}°C
-              </span>
-            </>
-          )}
-          <span className="text-slate-300 dark:text-slate-600">·</span>
-          <span className="text-slate-500 dark:text-slate-400 truncate max-w-md">
-            Konteks terakhir: <strong className="text-slate-700 dark:text-slate-200">{ecoContext.lastTopic}</strong>
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              feedbackAudio.playTap();
-              const curr = storage.getSettings().aiConfig;
-              const order: Array<'builtin-slm' | 'hybrid' | 'gemini'> = ['builtin-slm', 'hybrid', 'gemini'];
-              const idx = order.indexOf(curr.provider as any);
-              const nextProvider = order[(idx + 1) % order.length];
-              storage.saveSettings({
-                aiConfig: {
-                  ...curr,
-                  provider: nextProvider,
-                  model:
-                    nextProvider === 'gemini'
-                      ? 'gemini-4-hydrogen'
-                      : curr.builtinModel || 'cactus-needle-nano-v1',
-                },
-              });
-              setAgentNotice(
-                nextProvider === 'builtin-slm'
-                  ? 'Mode AI: Cactus-Needle Built-in (100% Offline & Rp 0 Billing).'
-                  : nextProvider === 'hybrid'
-                  ? 'Mode AI: Auto Hemat Billing (Built-in Small LLM + Cloud seperlunya).'
-                  : 'Mode AI: Cloud Gemini Full Server.'
-              );
-              if (onRefresh) onRefresh();
-            }}
-            className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md skeuo-well text-emerald-700 dark:text-emerald-300 flex items-center gap-1 cursor-pointer"
-            title="Klik untuk ganti cepat antara Built-in Small LLM (Offline), Auto Hemat, atau Cloud Gemini"
-          >
-            <Cpu className="w-3 h-3" />
-            <span>
-              {settings.aiConfig?.provider === 'builtin-slm'
-                ? 'SLM Offline (Rp 0)'
-                : settings.aiConfig?.provider === 'hybrid'
-                ? 'Hemat Billing (Hybrid)'
-                : settings.aiConfig?.provider === 'gemini'
-                ? 'Cloud Gemini'
-                : settings.aiConfig?.provider === 'off'
-                ? 'Mode Dasar'
-                : settings.aiConfig?.model || settings.aiConfig?.provider}
-            </span>
-          </button>
           <button
             type="button"
             onClick={() => {
@@ -856,20 +797,34 @@ export const AgentView: React.FC<AgentViewProps> = ({
               refreshCapabilityCounts();
               if (onRefresh) onRefresh();
             }}
-            className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+            className="skeuo-btn-secondary px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            title="Audit kondisi stok & margin toko"
           >
-            <RefreshCw className="w-3 h-3" />
-            <span>Audit Toko</span>
+            <RefreshCw className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Audit</span>
           </button>
+
+          {onNavigateTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('settings')}
+              className="skeuo-btn-secondary px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              title="Atur Skills, MCP & Model AI"
+            >
+              <Sliders className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+              <span className="hidden sm:inline">Atur AI</span>
+            </button>
+          )}
+
           {messages.length > 0 && (
             <button
               type="button"
               onClick={handleClearChat}
-              className="text-[11px] font-medium text-slate-400 hover:text-rose-500 flex items-center gap-1 cursor-pointer"
-              title="Bersihkan layar obrolan"
+              className="p-2 rounded-xl text-slate-400 hover:text-rose-500 cursor-pointer"
+              title="Bersihkan riwayat chat"
+              aria-label="Bersihkan Chat"
             >
-              <Trash2 className="w-3 h-3" />
-              <span>Bersihkan Chat</span>
+              <Trash2 className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -1062,19 +1017,19 @@ export const AgentView: React.FC<AgentViewProps> = ({
       )}
 
       {/* Clean Main Chat & Multi-Agent Workspace */}
-      <div className="glass-card rounded-2xl overflow-hidden flex flex-col h-[clamp(400px,62vh,620px)]">
+      <div className="glass-card rounded-2xl overflow-hidden flex flex-col h-[clamp(440px,68vh,680px)]">
         <div ref={chatScrollRef} className="flex-1 p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
           {messages.length === 0 ? (
-            <div className="py-6 text-center text-slate-500 dark:text-slate-400 space-y-4 max-w-xl mx-auto">
+            <div className="py-8 text-center text-slate-500 dark:text-slate-400 space-y-4 max-w-xl mx-auto">
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mx-auto border border-emerald-200 dark:border-emerald-800">
                 <Bot className="w-6 h-6" />
               </div>
               <div>
                 <h3 className="font-bold text-slate-900 dark:text-slate-100 text-base">
-                  {ecoContext.greeting}! Aku Asisten Toko Pintarmu
+                  {ecoContext.greeting}! Ada yang bisa kubantu di {settings.storeName}?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
-                  Bukan sekadar chat—aku terhubung langsung ke stok, kasir POS, buku besar, pengaturan aplikasi, Google Workspace, riset web, sampai tulis kode &amp; tim sub-agent. Tinggal ceritakan maumu atau pakai suara!
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Tanya stok, ubah harga, buat laporan, atau bagikan layar langsung dari kolom chat di bawah.
                 </p>
               </div>
 
@@ -1115,6 +1070,32 @@ export const AgentView: React.FC<AgentViewProps> = ({
                     }`}
                   >
                     <FormattedAgentText content={m.content} isUser={m.role === 'user'} />
+
+                    {/* Intelligent Cache Instant Hit Chip */}
+                    {outcome?.cacheHit && (
+                      <div className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10.5px] text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                        <Sparkles className="w-3 h-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span>
+                          Dijawab instan dari Cache Cerdas Lokal (Hit ke-{outcome.cacheHitCount || 1})
+                          {outcome.hotProductNames && outcome.hotProductNames.length > 0
+                            ? ` · ${outcome.hotProductNames.join(', ')}`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Bidirectional Auto-Fallback Notice */}
+                    {outcome?.fallbackNotice && (
+                      <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-[11px] text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                        {outcome.source.startsWith('gemini') ||
+                        outcome.activeModeLabel?.toLowerCase().includes('cloud') ? (
+                          <Cloud className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                        ) : (
+                          <WifiOff className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                        )}
+                        <span>{outcome.fallbackNotice}</span>
+                      </div>
+                    )}
 
                     {/* Error Notice with Real Retry */}
                     {outcome?.errorMessage && (
@@ -1409,45 +1390,104 @@ export const AgentView: React.FC<AgentViewProps> = ({
           )}
         </div>
 
-        {/* Clean Composer Bar */}
+        {/* Clean Composer Bar with Integrated Voice, Screen Share & Contacts */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleSendMessage();
           }}
-          className="p-3 sm:p-3.5 border-t border-slate-200/70 dark:border-slate-800/70 bg-slate-50/70 dark:bg-slate-900/70 flex items-center gap-2"
+          className="p-2.5 sm:p-3.5 border-t border-slate-200/70 dark:border-slate-800/70 bg-slate-50/70 dark:bg-slate-900/70 flex items-center gap-1.5 sm:gap-2"
         >
+          <button
+            type="button"
+            onClick={toggleVoiceMode}
+            className={`min-h-[40px] min-w-[40px] p-2 rounded-xl transition-colors cursor-pointer shrink-0 flex items-center justify-center ${
+              isVoiceActive ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+            }`}
+            title={isVoiceActive ? 'Matikan mode suara' : 'Aktifkan perintah suara'}
+            aria-label="Mode Suara"
+          >
+            {isVoiceActive ? (
+              <Mic className={`w-4 h-4 ${isListeningMic ? 'animate-pulse' : ''}`} />
+            ) : (
+              <MicOff className="w-4 h-4 text-slate-500 dark:text-slate-300" />
+            )}
+          </button>
+
           {isVoiceActive && (
-            <button
-              type="button"
-              onClick={listenOneUtterance}
-              disabled={isSending || isListeningMic}
-              className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
-                isListeningMic
-                  ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
-                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-emerald-600'
-              }`}
-              title="Rekam perintah suara satu kalimat"
-            >
-              <Mic className="w-4 h-4" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={listenOneUtterance}
+                disabled={isSending || isListeningMic}
+                className={`min-h-[40px] min-w-[40px] p-2 rounded-xl border transition-colors cursor-pointer shrink-0 flex items-center justify-center ${
+                  isListeningMic
+                    ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+                    : 'skeuo-btn-secondary text-emerald-600'
+                }`}
+                title="Rekam satu kalimat sekarang"
+                aria-label="Rekam Suara"
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setVoiceTtsEnabled((v) => !v)}
+                className="min-h-[40px] min-w-[40px] p-2 rounded-xl skeuo-btn-secondary cursor-pointer shrink-0 flex items-center justify-center"
+                title={voiceTtsEnabled ? 'Bisukan suara balasan' : 'Nyalakan suara balasan'}
+                aria-label="Toggle Suara Balasan"
+              >
+                {voiceTtsEnabled ? (
+                  <Volume2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                )}
+              </button>
+            </>
           )}
+
+          <button
+            type="button"
+            onClick={toggleScreenShare}
+            className={`min-h-[40px] min-w-[40px] p-2 rounded-xl cursor-pointer shrink-0 flex items-center justify-center ${
+              isScreenSharing ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+            }`}
+            title={isScreenSharing ? 'Hentikan berbagi layar' : 'Bagikan layar ke AI'}
+            aria-label="Bagikan Layar"
+          >
+            {isScreenSharing ? (
+              <MonitorOff className="w-4 h-4" />
+            ) : (
+              <MonitorUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenPhoneContacts}
+            className="hidden sm:flex min-h-[40px] min-w-[40px] p-2 rounded-xl skeuo-btn-secondary cursor-pointer shrink-0 items-center justify-center"
+            title="Lampirkan kontak pemasok / pelanggan"
+            aria-label="Kontak"
+          >
+            <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          </button>
+
           <input
             type="text"
             value={inputMessage}
             onChange={(e) => setInputMessage(e.target.value)}
-            placeholder="Suruh agen tambah stok, ubah harga, bikin laporan, tulis kode, atau analisa layar..."
+            placeholder="Ketik perintah untuk asisten toko..."
             disabled={isSending}
-            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="flex-1 min-w-0 min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
           <button
             type="submit"
             disabled={!inputMessage.trim() || isSending}
             onClick={() => feedbackAudio.playTap()}
-            className="skeuo-btn-primary px-4 py-2.5 rounded-xl disabled:opacity-50 text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
+            className="min-h-[40px] skeuo-btn-primary px-3.5 sm:px-4 py-2 rounded-xl disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Kirim</span>
+            <span className="hidden sm:inline">Kirim</span>
           </button>
         </form>
       </div>

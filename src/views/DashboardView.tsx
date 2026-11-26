@@ -233,37 +233,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Modular Layout Controls Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs text-slate-500 dark:text-slate-400">
-          {visibleWidgets.length} widget aktif di Beranda · Gaya <span className="font-semibold capitalize">{settings.glassTheme?.designStyle || 'skeuomorphism'}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              feedbackAudio.playTap();
-              onNavigate('analytics');
-            }}
-            className="skeuo-btn-secondary px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <LineChart className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Grafik &amp; Komparasi</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              feedbackAudio.playTap();
-              setIsCustomizeOpen((v) => !v);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${
-              isCustomizeOpen ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>{isCustomizeOpen ? 'Selesai Atur Widget' : 'Atur Widget'}</span>
-          </button>
-        </div>
+      {/* Discreet Workspace Controls */}
+      <div className="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            feedbackAudio.playTap();
+            onNavigate('analytics');
+          }}
+          className="skeuo-btn-secondary px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+        >
+          <LineChart className="w-3.5 h-3.5 text-emerald-600" />
+          <span>Grafik</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            feedbackAudio.playTap();
+            setIsCustomizeOpen((v) => !v);
+          }}
+          className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer ${
+            isCustomizeOpen ? 'skeuo-btn-primary' : 'skeuo-btn-secondary'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>{isCustomizeOpen ? 'Selesai' : 'Atur Widget'}</span>
+        </button>
       </div>
 
       {/* Inline Widget Manager & External Widget Creator */}
@@ -445,13 +440,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 key={widget.id}
                 className={`${spanClass} glass-card p-5 ${radiusClass} flex flex-col md:flex-row md:items-center justify-between gap-4`}
               >
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
                     <span className="font-bold text-emerald-700 dark:text-emerald-400">
                       {settings.storeName}
                     </span>
                     <span>·</span>
-                    <span>
+                    <span className="tabular-nums">
                       {eco.city} ({eco.localTimeStr})
                     </span>
                     {eco.weather && (
@@ -470,13 +465,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
 
                   <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                    {eco.greeting}! Yuk cek kondisi toko hari ini
+                    {eco.greeting}! Ringkasan toko hari ini
                   </h1>
 
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                    Stok barang, modal belanja, dan hasil kasir tercatat otomatis—tetap jalan lancar saat offline dan siap sinkron saat online.
-                    {eco.weather?.demandHint ? ` Saran hari ini: ${eco.weather.demandHint}` : ''}
-                  </p>
+                  {eco.weather?.demandHint && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl">
+                      {eco.weather.demandHint}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -486,21 +482,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       feedbackAudio.playTap();
                       onNavigate('pos');
                     }}
-                    className="skeuo-btn-primary px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="skeuo-btn-primary min-h-[42px] px-5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
                   >
-                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <ShoppingCart className="w-4 h-4" />
                     <span>Buka Kasir</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      feedbackAudio.playTap();
-                      onNavigate('analytics');
-                    }}
-                    className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <LineChart className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Grafik</span>
                   </button>
                   <button
                     type="button"
@@ -508,7 +493,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       feedbackAudio.playTap();
                       onNavigate('purchasing');
                     }}
-                    className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="skeuo-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Truck className="w-3.5 h-3.5 text-slate-500" />
                     <span>Belanja</span>
@@ -516,7 +501,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => ExportEngine.exportToExcel14Sheets()}
-                    className="skeuo-btn-secondary px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="skeuo-btn-secondary min-h-[42px] px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                     <span>Excel</span>
@@ -604,61 +589,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           if (widget.kind === 'low-stock') {
             return (
-              <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3.5`}>
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm flex items-center gap-2">
-                      <Truck className="w-4 h-4 text-emerald-600" />
-                      <span>{widget.title}</span>
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Barang yang sebaiknya segera ditambah sebelum habis
-                    </p>
-                  </div>
+              <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3`}>
+                <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/70 dark:border-slate-800/70">
+                  <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm flex items-center gap-2">
+                    <Truck className="w-4 h-4 text-emerald-600" />
+                    <span>{widget.title}</span>
+                  </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('purchasing')}
                     className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Buka Belanja</span>
+                    <span>Belanja</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 {tasks.length === 0 && lowStockProducts.length === 0 ? (
-                  <div className="skeuo-well py-7 px-4 rounded-xl text-center text-slate-500 dark:text-slate-400 text-xs space-y-1">
-                    <CheckCircle2 className="w-7 h-7 mx-auto text-emerald-600 opacity-85" />
+                  <div className="py-7 text-center text-slate-500 dark:text-slate-400 text-xs space-y-1">
+                    <CheckCircle2 className="w-6 h-6 mx-auto text-emerald-600 opacity-85" />
                     <p className="font-semibold text-slate-700 dark:text-slate-200">
-                      Semua stok barang aman!
+                      Semua stok barang aman
                     </p>
-                    <p>Belum ada barang yang perlu dibeli mendadak hari ini.</p>
                   </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                     {tasks.slice(0, 3).map((t) => (
                       <div
                         key={t.id}
-                        className="skeuo-well p-3 rounded-xl flex items-center justify-between gap-3 text-xs"
+                        className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs"
                       >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {t.productName}
-                            </span>
-                            <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold uppercase">
-                              {t.priority}
-                            </span>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">
+                            {t.productName}
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Rencana beli: {t.targetQuantity} unit · Pemasok: {t.supplierName || 'Umum'}
+                          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                            Target {t.targetQuantity} unit · {t.supplierName || 'Umum'}
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => onNavigate('purchasing')}
-                          className="skeuo-btn-primary px-2.5 py-1 rounded-lg text-[11px] cursor-pointer"
+                          className="skeuo-btn-primary px-2.5 py-1 rounded-lg text-[11px] shrink-0 cursor-pointer"
                         >
-                          Catat Beli
+                          Catat
                         </button>
                       </div>
                     ))}
@@ -667,16 +641,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div
                         key={prod.id}
                         onClick={() => onSelectProduct(prod.id)}
-                        className="skeuo-well p-3 rounded-xl flex items-center justify-between gap-3 text-xs cursor-pointer hover:opacity-90"
+                        className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs cursor-pointer hover:opacity-80"
                       >
-                        <div>
-                          <div className="font-bold text-slate-900 dark:text-white">{prod.name}</div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Sisa {prod.currentStock} {prod.unit} · Batas aman: {prod.minStockThreshold}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">
+                            {prod.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                            Sisa {prod.currentStock} {prod.unit} · Min {prod.minStockThreshold}
                           </div>
                         </div>
-                        <span className="text-xs font-mono font-bold text-amber-600">
-                          Perlu Isi Ulang
+                        <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                          Isi Ulang
                         </span>
                       </div>
                     ))}
@@ -688,43 +664,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           if (widget.kind === 'recommendations') {
             return (
-              <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3.5`}>
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4 text-emerald-600" />
-                      <span>{widget.title}</span>
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Ide barang yang sering dicari pembeli dan untungnya bagus
-                    </p>
-                  </div>
+              <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3`}>
+                <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/70 dark:border-slate-800/70">
+                  <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-emerald-600" />
+                    <span>{widget.title}</span>
+                  </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('products')}
                     className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Lihat Produk</span>
+                    <span>Katalog</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <div className="space-y-2">
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                   {recommendations.slice(0, 4).map((rec, i) => (
-                    <div key={i} className="skeuo-well p-3 rounded-xl space-y-1 text-xs">
-                      <div className="flex items-center justify-between">
-                        <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                          <span>{rec.productName}</span>
-                          <span className="text-slate-400">·</span>
+                    <div key={i} className="py-2.5 first:pt-0 last:pb-0 space-y-0.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate">
+                          {rec.productName}{' '}
                           <span className="text-[11px] text-slate-500 font-normal">
-                            {rec.category}
+                            · {rec.category}
                           </span>
                         </div>
-                        <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                          Untung ~{rec.estimatedMargin}%
+                        <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0 tabular-nums">
+                          ~{rec.estimatedMargin}%
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-normal">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
                         {rec.reason}
                       </p>
                     </div>
@@ -736,61 +706,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           if (widget.kind === 'recent-sales') {
             return (
-              <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3.5`}>
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-slate-800/60">
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm">
-                      {widget.title}
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Catatan penjualan terakhir yang sudah otomatis memotong stok barang
-                    </p>
-                  </div>
+              <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3`}>
+                <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/70 dark:border-slate-800/70">
+                  <h3 className="font-bold text-slate-900 dark:text-slate-100 text-sm">
+                    {widget.title}
+                  </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('reports')}
                     className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Lihat Laporan</span>
+                    <span>Laporan</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 {recentSales.length === 0 ? (
-                  <div className="skeuo-well py-8 px-4 rounded-xl text-center text-slate-500 dark:text-slate-400 text-xs">
-                    Belum ada penjualan tercatat hari ini. Yuk buka menu Kasir kalau ada pembeli!
+                  <div className="py-7 text-center text-slate-500 dark:text-slate-400 text-xs">
+                    Belum ada penjualan hari ini.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto skeuo-well rounded-xl p-1.5">
+                  <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
                       <thead>
-                        <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
-                          <th className="py-2 px-3 font-medium">No. Struk</th>
+                        <tr className="border-b border-slate-200/80 dark:border-slate-700/80 text-slate-500 dark:text-slate-400">
+                          <th className="py-2 pr-3 font-medium">No. Struk</th>
                           <th className="py-2 px-3 font-medium">Waktu</th>
-                          <th className="py-2 px-3 font-medium">Bayar Pakai</th>
-                          <th className="py-2 px-3 font-medium text-right">Total</th>
-                          <th className="py-2 px-3 font-medium text-center">Status</th>
+                          <th className="py-2 px-3 font-medium">Metode</th>
+                          <th className="py-2 pl-3 font-medium text-right">Total</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/50 dark:divide-slate-800/50 font-mono tabular-nums">
                         {recentSales.map((sale) => (
                           <tr key={sale.id} className="hover:bg-slate-50/40 dark:hover:bg-slate-800/40">
-                            <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+                            <td className="py-2.5 pr-3 font-bold text-slate-900 dark:text-white whitespace-nowrap">
                               {sale.receiptNumber}
                             </td>
-                            <td className="py-2.5 px-3 text-slate-500 font-sans">
-                              {new Date(sale.timestamp).toLocaleString('id-ID')}
+                            <td className="py-2.5 px-3 text-slate-500 font-sans whitespace-nowrap">
+                              {new Date(sale.timestamp).toLocaleString('id-ID', {
+                                day: 'numeric',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
                             </td>
                             <td className="py-2.5 px-3 font-sans font-medium text-slate-700 dark:text-slate-300">
                               {sale.paymentMethod}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-bold text-emerald-700 dark:text-emerald-400">
+                            <td className="py-2.5 pl-3 text-right font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                               Rp {sale.totalAmount.toLocaleString('id-ID')}
-                            </td>
-                            <td className="py-2.5 px-3 text-center font-sans">
-                              <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
-                                Selesai
-                              </span>
                             </td>
                           </tr>
                         ))}

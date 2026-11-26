@@ -1009,6 +1009,7 @@ export class NotificationEngine {
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     if (
       aiConfig.provider === 'builtin-slm' ||
+      aiConfig.provider === 'local-ai' ||
       aiConfig.provider === 'hybrid' ||
       aiConfig.preferLocalForRoutine !== false ||
       isOffline

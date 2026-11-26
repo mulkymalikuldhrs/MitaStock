@@ -857,7 +857,7 @@ Google AI Studio adalah pilihan pemilik untuk mulai, bukan bukti tersedianya run
 
 # 16. Status implementasi dan changelog
 
-## 16.1 Status saat ini (Diperbarui 2026-11-18)
+## 16.1 Status saat ini (Diperbarui 2026-11-26)
 
 | Area | Status |
 |---|---|
@@ -866,13 +866,13 @@ Google AI Studio adalah pilihan pemilik untuk mulai, bukan bukti tersedianya run
 | Platform Android (Prioritas) | Siap Build APK/AAB — `MainActivity.java` (`WebViewAssetLoader`, izin kamera/mikrofon/GPS, shortcut routing), `shortcuts.xml`, Gradle R8 full-mode, split ABI/bundle, manifest aman |
 | Platform Desktop & iOS | Konfigurasi rilis tersedia (Electron Windows/macOS hardened & iOS `Info.plist`) |
 | Desain & Katalog Produk 3D | Full Skeuomorphism fisik + 5 gaya tambahan (`Glassmorphism`, `Neomorphism`, `Mono`, `Minimal`, `Rock`), bilah atas & dock bawah mengikuti gulir (`Topbar` & `BottomDock`), widget modular real-time, serta Katalog Produk 3D nyata (`<ProductThumbnail size="stage" />`) |
-| Penyimpanan lokal & sinkronisasi | LocalStorage + folder lokal terstruktur (`agents/agent_facts.json`) + Google Drive & Google Sheets OAuth (`AgentFacts`) dengan Log Sinkronisasi & tanggal zona waktu lokal |
-| AI Agent & Ekosistem | Aktif — Multi-turn Function Calling + Google Search Hybrid Tools (`gemini-4-hydrogen`), 7 tool MCP bawaan, memori jangka panjang `AgentFact`, Voice STT/TTS, Screen Share vision, Contacts Picker, WebFetch anti-SSRF, Sandbox Kode, dan Cron Scheduler (tanpa fallback palsu maupun notch) |
+| Penyimpanan lokal, Antrean IndexedDB & Sinkronisasi | LocalStorage + antrean offline persisten **IndexedDB** (`mitastock_offline_queue_db`) dengan auto-batch sync idempoten (`POST /api/sync/batch`), folder lokal terstruktur (`mitastock_workspace_db/`), serta Google Drive & Google Sheets OAuth (`AgentFacts`) dengan Log Sinkronisasi & tanggal zona waktu lokal |
+| AI Agent, Local LLM & Intelligent Cache | Aktif — Mode **Cloud AI (Gemini)**, **Local AI (WebGPU/Transformers.js `SmolLM2-135M-Instruct` auto-download)**, & **Built-in Small LLM (`Cactus-Needle-Nano`)** dengan **Bidirectional Cloud <-> Local Auto-Fallback** (deadline 15–18 dtk, tanpa timeout 30 dtk), **Intelligent AI Cache** berinvalidation pintar, Multi-turn Function Calling + Google Search Hybrid Tools, 7 tool MCP bawaan, memori jangka panjang `AgentFact`, Voice STT/TTS, Screen Share vision, Contacts Picker, WebFetch anti-SSRF, Sandbox Kode, dan Cron Scheduler |
 | QA & Verifikasi Otomatis | Lulus Quality Gate `npm run release:check` (13/13 — 100/100), `tsc --noEmit`, `vite build`, & uji endpoint live |
 
 ## 16.2 Changelog ringkas blueprint & implementasi
 
-- **2026-11-18 — v2.3.0 Refactor AI Agent Multi-Turn Nyata, 7 Tool MCP, Navigasi Scroll-Aware & Poles Skeuomorphism Total:** Menghadirkan orkestrasi Gemini multi-turn Function Calling + Google Search Hybrid Tools, memori persisten `AgentFact`, 7 tool MCP (`sales_analytics`, `search_catalog`, dll.), aksi toko lengkap (`DELETE_PRODUCT`, `STOCK_OPNAME`, `CREATE_PURCHASE`, `ADD_EXPENSE`, `UPDATE_THEME`, `ADD_DASHBOARD_WIDGET`, `TOGGLE_DASHBOARD_WIDGET`), `Topbar` & `BottomDock` mengikuti arah gulir + tombol **↑ Atas**, perbaikan widget `addon-chart`, zona waktu lokal (`dateUtils`), dan penghapusan seluruh fallback palsu.
+- **2026-11-26 — v2.3.0 Local AI Offline, Intelligent Cache, Fallback Dua Arah & Antrean Batch Sync IndexedDB:** Menambahkan antrean sinkronisasi offline **IndexedDB** (`offlineSyncQueue.ts`) dengan verifikasi kestabilan server dan *batch sync* idempoten ke `POST /api/sync/batch`, integrasi model lokal offline **WebGPU/Transformers.js** (`SmolLM2-135M-Instruct` auto-download saat pertama buka & install PWA) + **Built-in Small LLM**, *Intelligent AI Cache* untuk kueri umum, serta *bidirectional auto-fallback* Cloud <-> Local AI (mengatasi timeout 30 dtk) di samping orkestrasi multi-turn Function Calling, 7 tool MCP, memori `AgentFact`, dan navigasi *scroll-aware* `Topbar`/`BottomDock`.
 - **2026-11-18 — v2.2.1 Penghapusan Total Notch, Bilah Atas Plakat Toko & Katalog Produk 3D Nyata:** Menghapus seluruh komponen/konfigurasi notch (`DynamicIslandAgent`), merancang ulang `Topbar` dengan lampu LED & plakat nama toko fisik, serta menghadirkan Katalog Produk 3D bergaya etalase nyata di `ProductsView`, `ProductDetailModal`, dan `PosCashierView`.
 - **2026-11-17 — v2.1.0 Penyempurnaan UX, Multimodal AI Agent, 5 Tema Desain, Foto Produk 1:1 & Android Shortcuts:** Merapikan `AgentView` (Voice STT/TTS, Screen Share, Kontak, Sub-Agent Delegation, Riset Google Search, Ekspor Dokumen), memusatkan Skill/MCP/Cron/Model/Bot di `SettingsView`, menambahkan 5 gaya permukaan + wallpaper kustom, thumbnail produk `1:1` + auto-identifikasi foto, sinkronisasi cuaca GPS, Android `shortcuts.xml`, serta dokumentasi & kredit **Mulky Malikul Dhaher** (`mulkymalikuldhaher@email.com`).
 - **2026-11-16 — v2.0.0 Autonomous Ecosystem & Multi-Platform Setup:** Mengganti mic menjadi AI Agent, menghadirkan navigasi Bottom Dock, `habitEngine` sadar waktu/cuaca/kebiasaan, WebFetch, Self-Skills, Custom MCP, Cron, serta copywriting ramah.
