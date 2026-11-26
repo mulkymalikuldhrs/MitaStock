@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MitaStock</string>
+    <string name="title_activity_main">MitaStock</string>
+    <string name="package_name">com.mitakeuna.mitastock</string>
+    <string name="custom_url_scheme">mitastock</string>
+    <string name="shortcut_agent_short">AI Agent</string>
+    <string name="shortcut_agent_long">Tanya AI Agent Toko</string>
+    <string name="shortcut_pos_short">Kasir POS</string>
+    <string name="shortcut_pos_long">Buka Kasir Penjualan</string>
+    <string name="shortcut_stock_short">Cek Stok</string>
+    <string name="shortcut_stock_long">Pantau Buku Besar Stok</string>
+</resources>

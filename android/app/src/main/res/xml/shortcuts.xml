@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_agent"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_agent_short"
+        android:shortcutLongLabel="@string/shortcut_agent_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="mitastock://open?tab=agent"
+            android:targetPackage="com.mitakeuna.mitastock"
+            android:targetClass="com.mitakeuna.mitastock.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_pos"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_pos_short"
+        android:shortcutLongLabel="@string/shortcut_pos_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="mitastock://open?tab=pos"
+            android:targetPackage="com.mitakeuna.mitastock"
+            android:targetClass="com.mitakeuna.mitastock.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_stock"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_stock_short"
+        android:shortcutLongLabel="@string/shortcut_stock_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="mitastock://open?tab=stock"
+            android:targetPackage="com.mitakeuna.mitastock"
+            android:targetClass="com.mitakeuna.mitastock.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,54 @@
+{
+  "appId": "com.mitakeuna.mitastock",
+  "productName": "MitaStock",
+  "copyright": "Copyright © 2026 UD. MITA KEUNA",
+  "directories": {
+    "output": "release-desktop",
+    "buildResources": "public"
+  },
+  "files": [
+    "dist/**/*",
+    "desktop/main.cjs",
+    "public/icon.svg",
+    "public/pwa-512x512.png"
+  ],
+  "extraMetadata": {
+    "main": "desktop/main.cjs"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64", "arm64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/pwa-512x512.png",
+    "artifactName": "MitaStock-Setup-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "shortcutName": "MitaStock",
+    "createDesktopShortcut": true
+  },
+  "mac": {
+    "category": "public.app-category.business",
+    "target": [
+      {
+        "target": "dmg",
+        "arch": ["x64", "arm64"]
+      },
+      {
+        "target": "zip",
+        "arch": ["x64", "arm64"]
+      }
+    ],
+    "icon": "public/pwa-512x512.png",
+    "hardenedRuntime": true,
+    "artifactName": "MitaStock-${version}-${arch}.${ext}"
+  }
+}

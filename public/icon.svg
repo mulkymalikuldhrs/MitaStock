@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#06281f" />
+    </linearGradient>
+    <linearGradient id="em" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <polygon points="256,64 422,160 422,352 256,448 90,352 90,160" fill="none" stroke="rgba(226,232,240,0.38)" stroke-width="10" />
+  <polygon points="256,120 374,188 374,324 256,392 138,324 138,188" fill="none" stroke="rgba(52,211,153,0.45)" stroke-width="8" />
+  <polygon points="256,144 352,200 256,256 160,200" fill="#34d399" />
+  <polygon points="160,200 256,256 256,368 160,312" fill="#10b981" />
+  <polygon points="352,200 256,256 256,368 352,312" fill="#059669" />
+  <polyline points="208,228 256,200 304,228" fill="none" stroke="#06281f" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+  <line x1="256" y1="256" x2="256" y2="368" stroke="#06281f" stroke-width="10" />
+</svg>

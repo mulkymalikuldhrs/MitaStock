@@ -1,0 +1,6 @@
+{
+  "name": "MitaStock - Inventaris, POS & Buku Besar Toko",
+  "description": "Sistem manajemen stok, ledger mutasi, kasir POS, dan laporan keuangan toko UD. MITA KEUNA dengan AI Agent dan transkripsi suara.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
