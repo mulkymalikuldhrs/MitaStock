@@ -6,6 +6,26 @@ Seluruh perubahan penting pada aplikasi **MitaStock** didokumentasikan pada berk
 
 ---
 
+## [Unreleased] — Modernisasi Dependensi & Perbaikan Instalasi
+
+### Perbaikan
+- **`npm install` Gagal Total (ERESOLVE)**: `esbuild@^0.25` di `devDependencies` tidak pernah diimpor di kode, tetapi pin versi lamanya bentrok dengan *peer dependency* Vite 8 (`^0.27 || ^0.28`) sehingga seluruh instalasi berhenti dengan `ERESOLVE` di mesin tanpa Bun. Paket dihapus; `npm install`, `bun install`, dan `pnpm install` kini berhasil bersih.
+- **Peringatan Vite 8 `configLoader: 'native'`**: `vite.config.ts` masih memakai `__dirname` yang tidak didukung *native config loader* mendatang; diganti dengan `import.meta.dirname`.
+
+### Pembersihan
+- Menghapus dependensi yang dideklarasikan tetapi tidak pernah diimpor: `motion` (^12) dan `autoprefixer` (^10). Tailwind CSS v4 sudah menangani *vendor prefix* secara internal sehingga `postcss.config` tidak dibutuhkan.
+
+### Peningkatan Dependensi (terverifikasi `tsc --noEmit`, `vite build`, dan QA preflight 13/13)
+- **lucide-react 0.546 → 1.82.0** (mayor), **dotenv 17 → 18.0.10** (mayor).
+- **vite 8.3 → 8.4.0**, **@vitejs/plugin-react 6.2.1 → 6.3.0**, **@tailwindcss/vite 4.3.5**, **tailwindcss 4.3.5**, **tsx 4.23.15**.
+- **firebase 13.3 → 13.4.0**, **@google/genai 3.0.0 → 3.6.1**, **react/react-dom 19.3.1**.
+- **@types/node 22 → 26**, **@types/react 19.3.3**.
+
+### Catatan Migrasi
+- **Express tetap pada jalur 4.x yang masih dipelihara**: migrasi ke Express 5 mengubah sintaks rute (`app.all('/api/*')` dan `app.get('*')` wajib menjadi *named wildcard* `*splat`). Perubahan tersebut menyentuh `server.ts` (~2.700 baris) dan harus direview utuh, sehingga sengaja dipisahkan dari rilis pemeliharaan ini agar `npm install` yang rusak bisa diperbaiki lebih dulu tanpa risiko regresi routing.
+
+---
+
 ## [v2.3.0] — 2026-11-26
 
 ### AI Lokal Offline, Intelligent Cache, Fallback Dua Arah & Antrean Batch Sync IndexedDB
