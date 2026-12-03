@@ -15,12 +15,20 @@ import {
   TrendingDown,
   Package,
   ArrowRight,
+  GitFork,
 } from 'lucide-react';
 import { storage } from '../core/storage';
 import { useTheme } from '../core/useTheme';
 import { DashboardWidgetConfig } from '../types';
 import { feedbackAudio } from '../core/feedbackAudio';
 import { getLocalDateKey, getLocalYearMonthKey } from '../core/dateUtils';
+import {
+  buildCashflowSankeyData,
+  buildStoreBalanceSheet,
+  CashflowPeriod,
+} from '../core/financeAnalytics';
+import { CashflowSankeyChart } from '../components/CashflowSankeyChart';
+import { BalanceSheetPanel } from '../components/BalanceSheetPanel';
 
 interface AnalyticsViewProps {
   onNavigate?: (tab: any) => void;
@@ -28,7 +36,7 @@ interface AnalyticsViewProps {
   refreshTrigger?: number;
 }
 
-type AnalyticsMode = 'trend' | 'product-compare' | 'period-compare';
+type AnalyticsMode = 'trend' | 'product-compare' | 'period-compare' | 'cashflow-balance';
 type TrendRange = 'today' | '7days' | '30days' | '12months';
 type PeriodCompareUnit = 'day' | 'week' | 'month' | 'year';
 
@@ -61,12 +69,38 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
   const [mode, setMode] = useState<AnalyticsMode>('trend');
   const [trendRange, setTrendRange] = useState<TrendRange>('7days');
   const [periodUnit, setPeriodUnit] = useState<PeriodCompareUnit>('month');
+  const [cashflowPeriod, setCashflowPeriod] = useState<CashflowPeriod>('month');
+  const [localTick, setLocalTick] = useState(0);
   const [pinNotice, setPinNotice] = useState<string>('');
 
   const products = storage.getProducts();
   const sales = storage.getSales();
+  const purchases = storage.getPurchases();
+  const expenses = storage.getExpenses();
+  const financeAccounts = storage.getFinanceAccounts();
   const settings = storage.getSettings();
   const tz = settings.timezone;
+
+  const sankeyData = useMemo(() => {
+    void localTick;
+    return buildCashflowSankeyData({
+      sales,
+      expenses,
+      period: cashflowPeriod,
+      timezone: tz,
+    });
+  }, [sales, expenses, cashflowPeriod, tz, localTick, refreshTrigger]);
+
+  const balanceSheetData = useMemo(() => {
+    void localTick;
+    return buildStoreBalanceSheet({
+      products,
+      sales,
+      purchases,
+      expenses,
+      accounts: financeAccounts,
+    });
+  }, [products, sales, purchases, expenses, financeAccounts, localTick, refreshTrigger]);
 
   const activeProducts = useMemo(
     () => products.filter((p) => p.status === 'active'),
@@ -279,7 +313,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
   }, [sales, periodUnit]);
 
   // --- PIN ADD-ON WIDGET TO DASHBOARD ---
-  const handlePinWidget = (widgetMode: 'revenue-trend' | 'product-compare' | 'period-compare') => {
+  const handlePinWidget = (
+    widgetMode: 'revenue-trend' | 'product-compare' | 'period-compare' | 'cashflow-sankey'
+  ) => {
     const existing = settings.dashboardWidgets || [];
     const maxOrder = existing.reduce((m, w) => Math.max(m, w.order), 0);
 
@@ -291,9 +327,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
           ? 'Widget Tren Penjualan'
           : widgetMode === 'product-compare'
           ? 'Widget Komparasi Produk'
+          : widgetMode === 'cashflow-sankey'
+          ? 'Diagram Aliran Kas Toko'
           : `Widget Komparasi (${periodComparison.current.label} vs ${periodComparison.previous.label})`,
       enabled: true,
-      size: 'wide',
+      size: widgetMode === 'cashflow-sankey' ? 'full' : 'wide',
       shape: 'classic',
       order: maxOrder + 1,
       chartConfig: {
@@ -336,6 +374,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
           {(
             [
               { id: 'trend', label: 'Tren Omzet', icon: BarChart3 },
+              { id: 'cashflow-balance', label: 'Arus Kas & Neraca', icon: GitFork },
               { id: 'product-compare', label: 'Barang vs Barang', icon: ArrowLeftRight },
               { id: 'period-compare', label: 'Komparasi Periode', icon: CalendarRange },
             ] as const
@@ -847,6 +886,72 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ onNavigate, onRefr
               </span>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MODE 4: MAYBE FINANCE CASHFLOW SANKEY & STORE BALANCE SHEET */}
+      {mode === 'cashflow-balance' && (
+        <div className="space-y-5">
+          <div className="glass-card p-5 rounded-2xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200/60 dark:border-slate-800/60">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Diagram Aliran Kas Masuk &amp; Keluar (Sankey)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Visualisasi aliran omzet Kasir POS menuju HPP Modal, Biaya Operasional, dan Laba Bersih
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 p-1 rounded-xl skeuo-well text-xs">
+                  {(
+                    [
+                      { id: 'today', label: 'Hari Ini' },
+                      { id: '7days', label: '7 Hari' },
+                      { id: 'month', label: 'Bulan Ini' },
+                      { id: 'all', label: 'Semua' },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        feedbackAudio.playTap();
+                        setCashflowPeriod(p.id);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                        cashflowPeriod === p.id
+                          ? 'skeuo-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handlePinWidget('cashflow-sankey')}
+                  className="skeuo-btn-secondary min-h-[34px] px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Pasang di Beranda</span>
+                </button>
+              </div>
+            </div>
+
+            <CashflowSankeyChart data={sankeyData} />
+          </div>
+
+          <BalanceSheetPanel
+            data={balanceSheetData}
+            onChanged={() => {
+              setLocalTick((t) => t + 1);
+              onRefresh?.();
+            }}
+          />
         </div>
       )}
     </div>

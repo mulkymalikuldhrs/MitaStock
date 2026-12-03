@@ -43,6 +43,9 @@ import {
   AudioFeedbackConfig,
   BackgroundNotifConfig,
   OfflineQueueEntityType,
+  FinanceAccount,
+  MonthlyBudget,
+  FinanceRule,
 } from '../types';
 import { DEFAULT_QRIS_CONFIG, QRISConfig } from './qrisEngine';
 import { applyThemeToDOM, resolveThemeMode } from './glassTheme';
@@ -51,6 +54,7 @@ import { notificationEngine } from './notificationEngine';
 import { DEFAULT_MITASTOCK_LOGO } from './brandAssets';
 import { buildGeneratedProductThumbnail, extractProductSpecs } from './productMedia';
 import { offlineSyncQueue } from './offlineSyncQueue';
+import { applyFinanceRulesToExpense, EXPENSE_CATEGORIES } from './financeAnalytics';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'mitastock_products_v1',
@@ -79,14 +83,18 @@ const STORAGE_KEYS = {
   READ_DYNAMIC_NOTIFS: 'mitastock_read_dyn_notifs_v1',
   SYNC_LOGS: 'mitastock_sync_logs_v1',
   SETTINGS: 'mitastock_settings_v1',
+  FINANCE_ACCOUNTS: 'mitastock_finance_accounts_v1',
+  MONTHLY_BUDGETS: 'mitastock_monthly_budgets_v1',
+  FINANCE_RULES: 'mitastock_finance_rules_v1',
 };
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
   { id: 'w-weather', kind: 'weather-habit', title: 'Sapaan, Cuaca & Ringkasan Toko', enabled: true, size: 'full', shape: 'classic', order: 0 },
   { id: 'w-kpi', kind: 'kpi', title: '4 Indikator Utama Toko', enabled: true, size: 'full', shape: 'classic', order: 1 },
-  { id: 'w-lowstock', kind: 'low-stock', title: 'Daftar Belanja & Stok Menipis', enabled: true, size: 'wide', shape: 'classic', order: 2 },
-  { id: 'w-recs', kind: 'recommendations', title: 'Saran Barang Laris', enabled: true, size: 'wide', shape: 'classic', order: 3 },
-  { id: 'w-sales', kind: 'recent-sales', title: 'Transaksi Kasir Terbaru', enabled: true, size: 'full', shape: 'classic', order: 4 },
+  { id: 'w-finance-pulse', kind: 'finance-pulse', title: 'Kekayaan Bersih, Arus Kas & Anggaran', enabled: true, size: 'full', shape: 'classic', order: 2 },
+  { id: 'w-lowstock', kind: 'low-stock', title: 'Daftar Belanja & Stok Menipis', enabled: true, size: 'wide', shape: 'classic', order: 3 },
+  { id: 'w-recs', kind: 'recommendations', title: 'Saran Barang Laris', enabled: true, size: 'wide', shape: 'classic', order: 4 },
+  { id: 'w-sales', kind: 'recent-sales', title: 'Transaksi Kasir Terbaru', enabled: true, size: 'full', shape: 'classic', order: 5 },
 ];
 
 export const DEFAULT_DOCK_CONFIG: DockConfig = {
@@ -641,10 +649,19 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       aiConfig: { ...DEFAULT_SETTINGS.aiConfig, ...(settings.aiConfig || {}) },
       telegramConfig: { ...DEFAULT_SETTINGS.telegramConfig, ...(settings.telegramConfig || {}) },
       whatsappConfig: { ...DEFAULT_SETTINGS.whatsappConfig, ...(settings.whatsappConfig || {}) },
-      dashboardWidgets:
-        Array.isArray(settings.dashboardWidgets) && settings.dashboardWidgets.length > 0
-          ? settings.dashboardWidgets
-          : DEFAULT_DASHBOARD_WIDGETS,
+      dashboardWidgets: (() => {
+        const list =
+          Array.isArray(settings.dashboardWidgets) && settings.dashboardWidgets.length > 0
+            ? [...settings.dashboardWidgets]
+            : [...DEFAULT_DASHBOARD_WIDGETS];
+        if (!list.some((w) => w.kind === 'finance-pulse')) {
+          const pulseWidget = DEFAULT_DASHBOARD_WIDGETS.find((w) => w.kind === 'finance-pulse');
+          if (pulseWidget) {
+            list.splice(Math.min(2, list.length), 0, pulseWidget);
+          }
+        }
+        return list;
+      })(),
       dockConfig: {
         builtInItems: builtInMerged,
         customItems: Array.isArray(settings.dockConfig?.customItems)
@@ -1567,16 +1584,57 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
     return getLocal<Expense[]>(STORAGE_KEYS.EXPENSES, []);
   }
 
-  public recordExpense(expense: Omit<Expense, 'id' | 'createdAt'>): Expense {
+  public recordExpense(
+    expense: Omit<Expense, 'id' | 'createdAt'>,
+    options?: { skipRules?: boolean }
+  ): Expense {
     const expenses = this.getExpenses();
+    let prepared = expense;
+    let matchedRuleIds: string[] = [];
+    let restockHints: string[] = [];
+
+    if (!options?.skipRules) {
+      const rules = this.getFinanceRules().filter((r) => r.enabled);
+      const evalRes = applyFinanceRulesToExpense(expense, rules);
+      prepared = evalRes.expense;
+      matchedRuleIds = evalRes.matchedRuleIds;
+      restockHints = evalRes.restockHints;
+    }
+
     const newExpense: Expense = {
-      id: `exp-${Date.now()}`,
-      ...expense,
+      id: `exp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ...prepared,
       createdAt: new Date().toISOString(),
     };
     expenses.unshift(newExpense);
     setLocal(STORAGE_KEYS.EXPENSES, expenses);
-    this.logAudit('EXPENSE', newExpense.id, 'ADD_EXPENSE', `Pengeluaran [${newExpense.category}]: Rp ${newExpense.amount.toLocaleString('id-ID')} - ${newExpense.description}`);
+
+    if (matchedRuleIds.length > 0) {
+      this.incrementRuleMatches(matchedRuleIds);
+    }
+
+    restockHints.forEach((hint) => {
+      const matchedProd = this.getProducts().find((p) =>
+        p.name.toLowerCase().includes(hint.toLowerCase())
+      );
+      const targetQty = matchedProd ? Math.max(matchedProd.minStockThreshold * 2, 10) : 10;
+      this.saveTask({
+        productId: matchedProd?.id,
+        productName: matchedProd?.name || hint,
+        targetQuantity: targetQty,
+        estimatedCost: (matchedProd?.costPrice || 0) * targetQty,
+        priority: 'MEDIUM',
+        status: 'PENDING',
+        notes: `Otomatis dibuat aturan biaya: ${newExpense.description}`,
+      });
+    });
+
+    this.logAudit(
+      'EXPENSE',
+      newExpense.id,
+      'ADD_EXPENSE',
+      `Pengeluaran [${newExpense.category}]: Rp ${newExpense.amount.toLocaleString('id-ID')} - ${newExpense.description}`
+    );
     this.enqueueIfOffline(
       'EXPENSE_RECORD',
       `Biaya [${newExpense.category}]: Rp ${newExpense.amount.toLocaleString('id-ID')} (${newExpense.description})`,
@@ -1584,6 +1642,331 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       newExpense.id
     );
     return newExpense;
+  }
+
+  public updateExpense(
+    id: string,
+    patch: Partial<Omit<Expense, 'id' | 'createdAt'>>
+  ): Expense | undefined {
+    const expenses = this.getExpenses();
+    const idx = expenses.findIndex((e) => e.id === id);
+    if (idx === -1) return undefined;
+    expenses[idx] = { ...expenses[idx], ...patch };
+    setLocal(STORAGE_KEYS.EXPENSES, expenses);
+    this.logAudit('EXPENSE', id, 'UPDATE_EXPENSE', `Biaya diperbarui (${expenses[idx].category})`);
+    return expenses[idx];
+  }
+
+  public bulkUpdateExpenses(
+    ids: string[],
+    patch: Partial<Pick<Expense, 'category' | 'tags' | 'description'>>
+  ): number {
+    if (ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const expenses = this.getExpenses();
+    let updated = 0;
+    const next = expenses.map((e) => {
+      if (!idSet.has(e.id)) return e;
+      updated += 1;
+      return { ...e, ...patch };
+    });
+    if (updated > 0) {
+      setLocal(STORAGE_KEYS.EXPENSES, next);
+      this.logAudit('EXPENSE', 'bulk', 'BULK_UPDATE_EXPENSE', `${updated} catatan biaya diperbarui massal`);
+    }
+    return updated;
+  }
+
+  public bulkDeleteExpenses(ids: string[]): number {
+    if (ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const expenses = this.getExpenses();
+    const next = expenses.filter((e) => !idSet.has(e.id));
+    const removed = expenses.length - next.length;
+    if (removed > 0) {
+      setLocal(STORAGE_KEYS.EXPENSES, next);
+      this.logAudit('EXPENSE', 'bulk', 'BULK_DELETE_EXPENSE', `${removed} catatan biaya dihapus massal`);
+    }
+    return removed;
+  }
+
+  public importExpensesBatch(
+    rows: Array<Omit<Expense, 'id' | 'createdAt'>>
+  ): { importedCount: number; ruleMatchedCount: number } {
+    if (rows.length === 0) return { importedCount: 0, ruleMatchedCount: 0 };
+    const expenses = this.getExpenses();
+    const rules = this.getFinanceRules().filter((r) => r.enabled);
+    const allMatchedRuleIds: string[] = [];
+    let ruleMatchedCount = 0;
+    const nowIso = new Date().toISOString();
+
+    const created: Expense[] = rows.map((row, idx) => {
+      const evalRes = applyFinanceRulesToExpense(row, rules);
+      if (evalRes.matchedRuleIds.length > 0) {
+        ruleMatchedCount += 1;
+        allMatchedRuleIds.push(...evalRes.matchedRuleIds);
+      }
+      return {
+        id: `exp-csv-${Date.now()}-${idx}`,
+        ...evalRes.expense,
+        createdAt: nowIso,
+      };
+    });
+
+    setLocal(STORAGE_KEYS.EXPENSES, [...created, ...expenses]);
+    if (allMatchedRuleIds.length > 0) {
+      this.incrementRuleMatches(allMatchedRuleIds);
+    }
+    this.logAudit(
+      'EXPENSE',
+      'csv-import',
+      'IMPORT_CSV_EXPENSES',
+      `Impor CSV ${created.length} biaya (${ruleMatchedCount} otomatis terkategori oleh aturan)`
+    );
+    return { importedCount: created.length, ruleMatchedCount };
+  }
+
+  // --- MAYBE FINANCE: STORE ACCOUNTS, MONTHLY BUDGETS & AUTOMATED RULES ---
+  public getFinanceAccounts(): FinanceAccount[] {
+    this.init();
+    return getLocal<FinanceAccount[]>(STORAGE_KEYS.FINANCE_ACCOUNTS, []);
+  }
+
+  public saveFinanceAccount(
+    account: Omit<FinanceAccount, 'id' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ): FinanceAccount {
+    const accounts = this.getFinanceAccounts();
+    const now = new Date().toISOString();
+    if (existingId) {
+      const idx = accounts.findIndex((a) => a.id === existingId);
+      if (idx !== -1) {
+        accounts[idx] = { ...accounts[idx], ...account, updatedAt: now };
+        setLocal(STORAGE_KEYS.FINANCE_ACCOUNTS, accounts);
+        this.logAudit('SYSTEM', existingId, 'UPDATE_ACCOUNT', `Update akun neraca: ${account.name}`);
+        return accounts[idx];
+      }
+    }
+    const created: FinanceAccount = {
+      id: `acc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ...account,
+      createdAt: now,
+      updatedAt: now,
+    };
+    accounts.unshift(created);
+    setLocal(STORAGE_KEYS.FINANCE_ACCOUNTS, accounts);
+    this.logAudit('SYSTEM', created.id, 'ADD_ACCOUNT', `Tambah akun neraca: ${created.name} (Rp ${created.balance.toLocaleString('id-ID')})`);
+    return created;
+  }
+
+  public deleteFinanceAccount(id: string): void {
+    const accounts = this.getFinanceAccounts().filter((a) => a.id !== id);
+    setLocal(STORAGE_KEYS.FINANCE_ACCOUNTS, accounts);
+    this.logAudit('SYSTEM', id, 'DELETE_ACCOUNT', 'Hapus akun neraca manual');
+  }
+
+  public getMonthlyBudgets(): MonthlyBudget[] {
+    this.init();
+    return getLocal<MonthlyBudget[]>(STORAGE_KEYS.MONTHLY_BUDGETS, []);
+  }
+
+  public getMonthlyBudget(monthKey: string): MonthlyBudget {
+    const budgets = this.getMonthlyBudgets();
+    const existing = budgets.find((b) => b.monthKey === monthKey);
+    if (existing) return existing;
+
+    // Fallback: clone most recent previous budget allocation if available, or initialize balanced defaults
+    const sorted = [...budgets].sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+    if (sorted.length > 0) {
+      return {
+        monthKey,
+        totalTarget: sorted[0].totalTarget,
+        allocations: { ...sorted[0].allocations },
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const defaultAllocations: Record<string, number> = {};
+    EXPENSE_CATEGORIES.forEach((cat) => {
+      defaultAllocations[cat.name] = 0;
+    });
+    return {
+      monthKey,
+      totalTarget: 0,
+      allocations: defaultAllocations,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public saveMonthlyBudget(budget: Omit<MonthlyBudget, 'updatedAt'>): MonthlyBudget {
+    const budgets = this.getMonthlyBudgets();
+    const next: MonthlyBudget = {
+      ...budget,
+      updatedAt: new Date().toISOString(),
+    };
+    const idx = budgets.findIndex((b) => b.monthKey === budget.monthKey);
+    if (idx !== -1) {
+      budgets[idx] = next;
+    } else {
+      budgets.unshift(next);
+    }
+    setLocal(STORAGE_KEYS.MONTHLY_BUDGETS, budgets);
+    this.logAudit('SETTING', `budget-${budget.monthKey}`, 'UPDATE_BUDGET', `Anggaran bulan ${budget.monthKey} diperbarui`);
+    return next;
+  }
+
+  public getFinanceRules(): FinanceRule[] {
+    this.init();
+    const raw = localStorage.getItem(STORAGE_KEYS.FINANCE_RULES);
+    if (raw === null) {
+      const now = new Date().toISOString();
+      const seeded: FinanceRule[] = [
+        {
+          id: 'rule-pln-utilitas',
+          name: 'Kategorikan Token PLN / PDAM ke Listrik & Utilitas',
+          enabled: true,
+          matchMode: 'any',
+          conditions: [
+            { id: 'c-pln', field: 'description', operator: 'contains', value: 'pln' },
+            { id: 'c-listrik', field: 'description', operator: 'contains', value: 'listrik' },
+            { id: 'c-pdam', field: 'description', operator: 'contains', value: 'pdam' },
+          ],
+          actions: [
+            { id: 'a-cat-pln', type: 'set_category', value: 'Listrik & Utilitas' },
+            { id: 'a-tag-pln', type: 'add_tag', value: 'utilitas-rutin' },
+          ],
+          matchCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'rule-bbm-kurir',
+          name: 'Kategorikan Bensin / Ongkir ke Transportasi & BBM',
+          enabled: true,
+          matchMode: 'any',
+          conditions: [
+            { id: 'c-bensin', field: 'description', operator: 'contains', value: 'bensin' },
+            { id: 'c-ongkir', field: 'description', operator: 'contains', value: 'ongkir' },
+            { id: 'c-bbm', field: 'description', operator: 'contains', value: 'pertalite' },
+          ],
+          actions: [
+            { id: 'a-cat-bbm', type: 'set_category', value: 'Transportasi & BBM' },
+            { id: 'a-tag-bbm', type: 'add_tag', value: 'logistik' },
+          ],
+          matchCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ];
+      setLocal(STORAGE_KEYS.FINANCE_RULES, seeded);
+      return seeded;
+    }
+    return getLocal<FinanceRule[]>(STORAGE_KEYS.FINANCE_RULES, []);
+  }
+
+  public saveFinanceRule(
+    rule: Omit<FinanceRule, 'id' | 'createdAt' | 'updatedAt' | 'matchCount'>,
+    existingId?: string
+  ): FinanceRule {
+    const rules = this.getFinanceRules();
+    const now = new Date().toISOString();
+    if (existingId) {
+      const idx = rules.findIndex((r) => r.id === existingId);
+      if (idx !== -1) {
+        rules[idx] = { ...rules[idx], ...rule, updatedAt: now };
+        setLocal(STORAGE_KEYS.FINANCE_RULES, rules);
+        this.logAudit('SETTING', existingId, 'UPDATE_FINANCE_RULE', `Update aturan otomatis: ${rule.name}`);
+        return rules[idx];
+      }
+    }
+    const created: FinanceRule = {
+      id: `rule-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ...rule,
+      matchCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    rules.unshift(created);
+    setLocal(STORAGE_KEYS.FINANCE_RULES, rules);
+    this.logAudit('SETTING', created.id, 'ADD_FINANCE_RULE', `Tambah aturan otomatis: ${created.name}`);
+    return created;
+  }
+
+  public deleteFinanceRule(id: string): void {
+    const rules = this.getFinanceRules().filter((r) => r.id !== id);
+    setLocal(STORAGE_KEYS.FINANCE_RULES, rules);
+    this.logAudit('SETTING', id, 'DELETE_FINANCE_RULE', 'Hapus aturan otomatis');
+  }
+
+  private incrementRuleMatches(ruleIds: string[]): void {
+    const rules = this.getFinanceRules();
+    const now = new Date().toISOString();
+    const counts = new Map<string, number>();
+    ruleIds.forEach((id) => counts.set(id, (counts.get(id) || 0) + 1));
+    const updated = rules.map((r) => {
+      const inc = counts.get(r.id);
+      if (!inc) return r;
+      return { ...r, matchCount: (r.matchCount || 0) + inc, lastRunAt: now };
+    });
+    setLocal(STORAGE_KEYS.FINANCE_RULES, updated);
+  }
+
+  public runFinanceRulesNow(targetRuleId?: string): { updatedExpenses: number; matchedRules: number } {
+    const allRules = this.getFinanceRules();
+    const activeRules = allRules.filter(
+      (r) => r.enabled && (!targetRuleId || r.id === targetRuleId)
+    );
+    if (activeRules.length === 0) return { updatedExpenses: 0, matchedRules: 0 };
+
+    const expenses = this.getExpenses();
+    const matchedIds: string[] = [];
+    let updatedExpenses = 0;
+
+    const nextExpenses = expenses.map((exp) => {
+      const evalRes = applyFinanceRulesToExpense(
+        {
+          category: exp.category,
+          amount: exp.amount,
+          description: exp.description,
+          date: exp.date,
+          tags: exp.tags,
+          paymentMethod: exp.paymentMethod,
+          accountId: exp.accountId,
+        },
+        activeRules
+      );
+
+      if (evalRes.matchedRuleIds.length > 0) {
+        matchedIds.push(...evalRes.matchedRuleIds);
+        const changed =
+          evalRes.expense.category !== exp.category ||
+          evalRes.expense.description !== exp.description ||
+          JSON.stringify(evalRes.expense.tags || []) !== JSON.stringify(exp.tags || []);
+        if (changed) updatedExpenses += 1;
+        return {
+          ...exp,
+          category: evalRes.expense.category,
+          description: evalRes.expense.description,
+          tags: evalRes.expense.tags,
+        };
+      }
+      return exp;
+    });
+
+    setLocal(STORAGE_KEYS.EXPENSES, nextExpenses);
+    if (matchedIds.length > 0) {
+      this.incrementRuleMatches(matchedIds);
+    }
+    this.logAudit(
+      'EXPENSE',
+      targetRuleId || 'all-rules',
+      'RUN_FINANCE_RULES',
+      `Eksekusi aturan otomatis: ${updatedExpenses} catatan biaya diperbarui`
+    );
+    return {
+      updatedExpenses,
+      matchedRules: new Set(matchedIds).size,
+    };
   }
 
   // --- AUDIT TRAIL ---
@@ -2265,7 +2648,7 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
   // --- DATABASE EXPORT & RESTORE ---
   public exportFullDump(): DatabaseDump {
     return {
-      version: '2.3.0',
+      version: '2.4.0',
       exportedAt: new Date().toISOString(),
       products: this.getProducts(),
       categories: this.getCategories(),
@@ -2283,6 +2666,9 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       customers: getLocal<Customer[]>(STORAGE_KEYS.CUSTOMERS, []),
       payments: this.getPayments(),
       expenses: this.getExpenses(),
+      financeAccounts: this.getFinanceAccounts(),
+      monthlyBudgets: this.getMonthlyBudgets(),
+      financeRules: this.getFinanceRules(),
       auditLogs: this.getAuditLogs(),
       agentMemories: this.getAgentMemories(),
       agentFacts: this.getAgentFacts(),
@@ -2315,6 +2701,9 @@ return { totalSKU: daftarPO.length, totalModalPO, daftarPO };`,
       if (dump.customers) setLocal(STORAGE_KEYS.CUSTOMERS, dump.customers);
       if (dump.payments) setLocal(STORAGE_KEYS.PAYMENTS, dump.payments);
       if (dump.expenses) setLocal(STORAGE_KEYS.EXPENSES, dump.expenses);
+      if (dump.financeAccounts) setLocal(STORAGE_KEYS.FINANCE_ACCOUNTS, dump.financeAccounts);
+      if (dump.monthlyBudgets) setLocal(STORAGE_KEYS.MONTHLY_BUDGETS, dump.monthlyBudgets);
+      if (dump.financeRules) setLocal(STORAGE_KEYS.FINANCE_RULES, dump.financeRules);
       if (dump.auditLogs) setLocal(STORAGE_KEYS.AUDIT_LOGS, dump.auditLogs);
       if (dump.agentMemories) setLocal(STORAGE_KEYS.AGENT_MEMORIES, dump.agentMemories);
       if (dump.agentFacts) setLocal(STORAGE_KEYS.AGENT_FACTS, dump.agentFacts);

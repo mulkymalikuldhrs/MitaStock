@@ -36,6 +36,8 @@ export interface AutonomousActionProposal {
     | 'UPDATE_THEME'
     | 'ADD_DASHBOARD_WIDGET'
     | 'TOGGLE_DASHBOARD_WIDGET'
+    | 'ADD_FINANCE_ACCOUNT'
+    | 'RUN_FINANCE_RULES'
     | 'REQUEST_GOOGLE_WORKSPACE'
     | 'REQUEST_CONTACTS'
     | 'NONE';

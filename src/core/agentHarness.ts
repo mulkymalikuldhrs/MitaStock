@@ -22,10 +22,11 @@ import { AutonomousActionProposal, storeRAGEngine } from './ragEngine';
 import { syncExistingBrowserFolderIfActive, syncToServerLocalFolder } from './googleWorkspaceSync';
 import { habitEngine } from './habitEngine';
 import { autoIdentifyProductPhoto } from './productMedia';
-import { getLocalDateKey } from './dateUtils';
+import { getLocalDateKey, getLocalYearMonthKey } from './dateUtils';
 import { builtinSmallLlm } from './builtinSmallLlm';
 import { localTransformersLlm } from './localTransformersLlm';
 import { intelligentAiCache } from './intelligentAiCache';
+import { buildCashflowSankeyData, buildStoreBalanceSheet } from './financeAnalytics';
 
 export interface ScriptExecutionResult {
   success: boolean;
@@ -317,16 +318,58 @@ class AgentHarnessEngine {
   public getStoreSnapshot() {
     const settings = storage.getSettings();
     const habits = habitEngine.getCompactedEcosystemContext(false);
+    const products = storage.getProducts();
+    const sales = storage.getSales();
+    const purchases = storage.getPurchases();
+    const expenses = storage.getExpenses();
+    const financeAccounts = storage.getFinanceAccounts();
+    const financeRules = storage.getFinanceRules();
+    const currentYm = getLocalYearMonthKey(new Date(), settings.timezone);
+    const currentBudget = storage.getMonthlyBudget(currentYm);
+    const balanceSheet = buildStoreBalanceSheet({
+      products,
+      sales,
+      purchases,
+      expenses,
+      accounts: financeAccounts,
+    });
+    const cashflowMonth = buildCashflowSankeyData({
+      sales,
+      expenses,
+      period: 'month',
+      timezone: settings.timezone,
+    });
+    const monthBudgetSpent = expenses
+      .filter((e) => getLocalYearMonthKey(e.date || e.createdAt, settings.timezone) === currentYm)
+      .reduce((sum, e) => sum + e.amount, 0);
+    const allocSum = Object.values(currentBudget.allocations || {}).reduce((a, b) => a + b, 0);
+    const monthBudgetTarget =
+      currentBudget.totalTarget > 0 ? currentBudget.totalTarget : allocSum;
+
     return {
       storeName: settings.storeName,
-      products: storage.getProducts(),
-      sales: storage.getSales(),
-      purchases: storage.getPurchases(),
+      products,
+      sales,
+      purchases,
       tasks: storage.getTasks(),
       movements: storage.getMovements().slice(0, 120),
       suppliers: storage.getSuppliers(),
       customers: storage.getCustomers(),
-      expenses: storage.getExpenses(),
+      expenses,
+      financeAccounts,
+      financeRules,
+      financeSummary: {
+        netWorth: balanceSheet.netWorth,
+        totalAssets: balanceSheet.totalAssets,
+        totalLiabilities: balanceSheet.totalLiabilities,
+        monthIncome: cashflowMonth.totalIncome,
+        monthCOGS: cashflowMonth.totalCOGS,
+        monthExpenses: cashflowMonth.totalExpenses,
+        monthNetCashflow: cashflowMonth.netCashflow,
+        monthBudgetSpent,
+        monthBudgetTarget,
+        activeRulesCount: financeRules.filter((r) => r.enabled).length,
+      },
       habits,
       weather: habits.weather || storage.getWeatherCache(),
     };
@@ -856,6 +899,39 @@ class AgentHarnessEngine {
           storage.saveSettings({ dashboardWidgets: updated });
           this.notify();
           return { success: true, message: 'Status tampilan widget Beranda berhasil diperbarui.' };
+        }
+
+        case 'ADD_FINANCE_ACCOUNT': {
+          const accName = String(p.name || proposal.title || '').trim();
+          const balance = Math.max(0, Number(p.balance) || 0);
+          if (!accName) {
+            return { success: false, message: 'Nama akun neraca harus diisi.' };
+          }
+          const created = storage.saveFinanceAccount({
+            name: accName,
+            institution: p.institution ? String(p.institution) : undefined,
+            classification: p.classification === 'liability' ? 'liability' : 'asset',
+            group: p.classification === 'liability' ? 'debt' : p.group || 'bank',
+            balance,
+            notes: p.notes ? String(p.notes) : 'Ditambahkan via AI Agent',
+          });
+          this.notify();
+          return {
+            success: true,
+            message: `Akun neraca "${created.name}" (${created.classification === 'liability' ? 'Kewajiban' : 'Aset'}) sebesar Rp ${created.balance.toLocaleString('id-ID')} berhasil disimpan.`,
+          };
+        }
+
+        case 'RUN_FINANCE_RULES': {
+          const res = storage.runFinanceRulesNow(p.ruleId ? String(p.ruleId) : undefined);
+          this.notify();
+          return {
+            success: true,
+            message:
+              res.updatedExpenses > 0
+                ? `Aturan otomatis dijalankan: ${res.updatedExpenses} catatan biaya diperbarui (${res.matchedRules} aturan cocok).`
+                : `Aturan otomatis dievaluasi (${res.matchedRules} cocok). Semua kategori biaya sudah rapi.`,
+          };
         }
 
         default:

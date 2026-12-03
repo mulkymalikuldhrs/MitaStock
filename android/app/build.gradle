@@ -1,5 +1,14 @@
 apply plugin: 'com.android.application'
 
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystoreProps.load(new FileInputStream(keystorePropsFile))
+}
+def releaseStorePath = keystoreProps.getProperty("storeFile") ?: System.getenv("MITASTOCK_KEYSTORE_PATH")
+def releaseStoreFile = releaseStorePath ? rootProject.file(releaseStorePath) : null
+def hasReleaseKeystore = releaseStoreFile != null && releaseStoreFile.exists()
+
 android {
     namespace "com.mitakeuna.mitastock"
     compileSdk 35
@@ -8,8 +17,8 @@ android {
         applicationId "com.mitakeuna.mitastock"
         minSdk 24
         targetSdk 35
-        versionCode 230
-        versionName "2.3.0"
+        versionCode 240
+        versionName "2.4.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         aaptOptions {
@@ -22,6 +31,17 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile releaseStoreFile
+                storePassword(keystoreProps.getProperty("storePassword") ?: System.getenv("MITASTOCK_KEYSTORE_PASSWORD") ?: "")
+                keyAlias(keystoreProps.getProperty("keyAlias") ?: System.getenv("MITASTOCK_KEY_ALIAS") ?: "mitastock")
+                keyPassword(keystoreProps.getProperty("keyPassword") ?: System.getenv("MITASTOCK_KEY_PASSWORD") ?: "")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
@@ -32,6 +52,7 @@ android {
             minifyEnabled true
             shrinkResources true
             crunchPngs true
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

@@ -6,16 +6,16 @@
 |---|---|
 | Produk | MitaStock |
 | Contoh bisnis awal | UD. MITA KEUNA |
-| Versi dokumen | 2.3.0 |
-| Tanggal pembaruan | 2026-11-18 |
+| Versi dokumen | 2.4.0 |
+| Tanggal pembaruan | 2026-12-03 |
 | Pengembang & Kredit | **Mulky Malikul Dhaher** (`mulkymalikuldhaher@email.com`) |
-| Status | Implementasi Full-Stack Web/PWA, Multi-Turn AI Agent Harness & Rilis Android APK/AAB Selesai (QA Gate 100/100) |
+| Status | Implementasi Full-Stack Web/PWA, Suite Keuangan Terpadu, Multi-Turn AI Agent Harness & Persiapan Rilis Android APK/AAB Selesai (QA Gate 100/100) |
 | Target platform | Android (APK/AAB Prioritas), Web PWA Offline, Windows, macOS, dan iOS |
 | Bahasa / mata uang | Bahasa Indonesia (ramah & sederhana); IDR sebagai mata uang operasional toko |
 | Stack terimplementasi | React 19 + TypeScript + Vite PWA + Express Proxy (`server.ts`) + Android Native Shell (`WebViewAssetLoader` / Capacitor) |
 | Sumber sejarah awal | [Percakapan ChatGPT yang dibagikan](https://chatgpt.com/share/6ae37d89-7448-83ec-b07c-7d3450906feb) |
 
-> **Catatan Pembaruan (v2.3.0):** Bagian 1–15 tetap menyimpan catatan *discovery* historis awal secara utuh untuk ketertelusuran keputusan. Implementasi nyata yang telah dibangun, dikompilasi, dan diuji penuh (React/Vite PWA + Express + Android APK/AAB + Desktop + iOS + Multi-Turn AI Agent Harness) dirangkum pada Bagian 11, Bagian 16, `README.md`, `CHANGELOG.md`, dan `ANDROID_BUILD.md`.
+> **Catatan Pembaruan (v2.4.0):** Bagian 1–15 tetap menyimpan catatan *discovery* historis awal secara utuh untuk ketertelusuran keputusan. Implementasi nyata yang telah dibangun, dikompilasi, dan diuji penuh (React/Vite PWA + Express + Suite Keuangan Cashflow/Neraca/Anggaran/Rules + Android APK/AAB Signing & CI + Desktop + iOS + Multi-Turn AI Agent Harness) dirangkum pada Bagian 11, Bagian 16, `README.md`, `CHANGELOG.md`, dan `ANDROID_BUILD.md`.
 
 ---
 
@@ -498,15 +498,15 @@ WhatsApp berbagi melalui mekanisme share Android; aplikasi tidak mengasumsikan W
 
 MitaStock adalah aplikasi inventaris toko, kasir POS, QRIS dinamis, pembukuan, dan **AI Agent Otonom** yang offline-first untuk operasional harian (berangkat dari contoh usaha `UD. MITA KEUNA`).
 
-## Status saat ini (Terverifikasi v2.3.0)
+## Status saat ini (Terverifikasi v2.4.0)
 
-Aplikasi telah terimplementasi penuh sebagai aplikasi Full-Stack React 19 + TypeScript + Express + PWA + Android Native Shell (`com.mitakeuna.mitastock`) + konfigurasi rilis Windows, macOS, dan iOS. Lihat `README.md`, `CHANGELOG.md`, dan `ANDROID_BUILD.md` untuk panduan instalasi, perintah build aktual, serta daftar endpoint server.
+Aplikasi telah terimplementasi penuh sebagai aplikasi Full-Stack React 19 + TypeScript + Express + PWA + Suite Keuangan Terpadu (*Cashflow Sankey*, *Neraca Aset & Kewajiban*, *Anggaran Bulanan*, *Aturan Otomatis*, *Impor CSV*, & *Ekspor Excel 21-Sheet*) + Android Native Shell (`com.mitakeuna.mitastock` siap kompilasi APK/AAB dengan `signingConfigs.release` & CI workflow) + konfigurasi rilis Windows, macOS, dan iOS. Lihat `README.md`, `CHANGELOG.md`, dan `ANDROID_BUILD.md` untuk panduan instalasi, perintah build aktual, serta daftar endpoint server.
 
 ## Setup/build ringkas (Terverifikasi)
 
 - Jalankan lokal (Web + Server Proxy): `npm install && npm run dev`
 - Pemeriksaan kualitas & build produksi PWA: `npm run release:check`
-- Sinkronisasi aset & persiapan build Android APK/AAB: `npm run android:sync`, `npm run android:apk`, `npm run android:aab`
+- Kesiapan rilis Android & sinkronisasi aset: `npm run android:prepare`, `npm run android:sync`, `npm run android:apk`, `npm run android:aab`
 
 ## Penggunaan data demo
 
@@ -857,21 +857,23 @@ Google AI Studio adalah pilihan pemilik untuk mulai, bukan bukti tersedianya run
 
 # 16. Status implementasi dan changelog
 
-## 16.1 Status saat ini (Diperbarui 2026-11-26)
+## 16.1 Status saat ini (Diperbarui 2026-12-03)
 
 | Area | Status |
 |---|---|
 | Visi dan kebutuhan inti | Selesai & terimplementasi penuh |
 | Platform Web & PWA | Aktif — React 19, Vite PWA, Workbox Offline, PWA Launcher Shortcuts (`AI Agent`, `Kasir POS`, `Cek Stok`), TypeScript strict 0 error |
-| Platform Android (Prioritas) | Siap Build APK/AAB — `MainActivity.java` (`WebViewAssetLoader`, izin kamera/mikrofon/GPS, shortcut routing), `shortcuts.xml`, Gradle R8 full-mode, split ABI/bundle, manifest aman |
+| Platform Android (Prioritas) | Siap Build APK/AAB (`v2.4.0`, `versionCode 240`) — `MainActivity.java` (`WebViewAssetLoader`, izin kamera/mikrofon/GPS, shortcut routing), `shortcuts.xml`, Gradle R8 full-mode, `signingConfigs.release` (`keystore.properties` / CI env), split ABI/bundle, serta workflow `.github/workflows/android-release.yml` (kompilasi biner `.apk` memerlukan host JDK 17 + Android SDK) |
 | Platform Desktop & iOS | Konfigurasi rilis tersedia (Electron Windows/macOS hardened & iOS `Info.plist`) |
+| Suite Keuangan & Pelaporan | Aktif — **Cashflow Sankey SVG** (`AnalyticsView` + pin ke Beranda), **Neraca Aset & Kewajiban / Net Worth** (`BalanceSheetPanel`), **Anggaran Bulanan + Donut SVG** (`MonthlyBudgetPanel`), **Aturan Otomatis** (`FinanceRulesPanel`), **Bulk Edit Action Bar**, **Impor Mutasi CSV** + template, widget **Finance Pulse**, serta ekspor **Excel 21-Sheet** (`Neraca_Akun`, `Anggaran_Bulanan`, `Aturan_Otomatis`) |
 | Desain & Katalog Produk 3D | Full Skeuomorphism fisik + 5 gaya tambahan (`Glassmorphism`, `Neomorphism`, `Mono`, `Minimal`, `Rock`), bilah atas & dock bawah mengikuti gulir (`Topbar` & `BottomDock`), widget modular real-time, serta Katalog Produk 3D nyata (`<ProductThumbnail size="stage" />`) |
 | Penyimpanan lokal, Antrean IndexedDB & Sinkronisasi | LocalStorage + antrean offline persisten **IndexedDB** (`mitastock_offline_queue_db`) dengan auto-batch sync idempoten (`POST /api/sync/batch`), folder lokal terstruktur (`mitastock_workspace_db/`), serta Google Drive & Google Sheets OAuth (`AgentFacts`) dengan Log Sinkronisasi & tanggal zona waktu lokal |
-| AI Agent, Local LLM & Intelligent Cache | Aktif — Mode **Cloud AI (Gemini)**, **Local AI (WebGPU/Transformers.js `SmolLM2-135M-Instruct` auto-download)**, & **Built-in Small LLM (`Cactus-Needle-Nano`)** dengan **Bidirectional Cloud <-> Local Auto-Fallback** (deadline 15–18 dtk, tanpa timeout 30 dtk), **Intelligent AI Cache** berinvalidation pintar, Multi-turn Function Calling + Google Search Hybrid Tools, 7 tool MCP bawaan, memori jangka panjang `AgentFact`, Voice STT/TTS, Screen Share vision, Contacts Picker, WebFetch anti-SSRF, Sandbox Kode, dan Cron Scheduler |
-| QA & Verifikasi Otomatis | Lulus Quality Gate `npm run release:check` (13/13 — 100/100), `tsc --noEmit`, `vite build`, & uji endpoint live |
+| AI Agent, Local LLM & Intelligent Cache | Aktif — Mode **Cloud AI (Gemini)**, **Local AI (WebGPU/Transformers.js `SmolLM2-135M-Instruct` auto-download)**, & **Built-in Small LLM (`Cactus-Needle-Nano`)** sadar Net Worth/Cashflow/Budget dengan **Bidirectional Cloud <-> Local Auto-Fallback** (deadline 15–18 dtk, tanpa timeout 30 dtk), **Intelligent AI Cache** berinvalidation pintar, Multi-turn Function Calling + Google Search Hybrid Tools, 7 tool MCP bawaan, aksi keuangan agen (`ADD_FINANCE_ACCOUNT`, `RUN_FINANCE_RULES`), memori jangka panjang `AgentFact`, Voice STT/TTS, Screen Share vision, Contacts Picker, WebFetch anti-SSRF, Sandbox Kode, dan Cron Scheduler |
+| QA & Verifikasi Otomatis | Lulus Quality Gate `npm run release:check` (13/13 — 100/100), `tsc --noEmit`, `vite build`, `npm run android:prepare`, & uji endpoint live |
 
 ## 16.2 Changelog ringkas blueprint & implementasi
 
+- **2026-12-03 — v2.4.0 Suite Keuangan Terpadu (Maybe Finance Upgrade) & Kesiapan Rilis APK Android:** Menambahkan modul analitik keuangan `financeAnalytics.ts` (**Cashflow Sankey SVG**, **Neraca Aset & Kewajiban / Net Worth**, **Anggaran Bulanan Donut**, **Aturan Otomatis**, **Filter Buku Kas + Multi-Select Bulk Action Bar**, dan **Impor Mutasi CSV** dengan template), widget Beranda **Finance Pulse** + pin `cashflow-sankey`, integrasi kecerdasan keuangan pada `agentHarness` (`ADD_FINANCE_ACCOUNT`, `RUN_FINANCE_RULES`) & `builtinSmallLlm`, ekspansi ekspor **Excel 21-Sheet**, serta penambahan `signingConfigs.release`, `keystore.properties.example`, skrip `android:prepare`, dan CI `.github/workflows/android-release.yml` pada versi `2.4.0` (`versionCode 240`).
 - **2026-11-26 — v2.3.0 Local AI Offline, Intelligent Cache, Fallback Dua Arah & Antrean Batch Sync IndexedDB:** Menambahkan antrean sinkronisasi offline **IndexedDB** (`offlineSyncQueue.ts`) dengan verifikasi kestabilan server dan *batch sync* idempoten ke `POST /api/sync/batch`, integrasi model lokal offline **WebGPU/Transformers.js** (`SmolLM2-135M-Instruct` auto-download saat pertama buka & install PWA) + **Built-in Small LLM**, *Intelligent AI Cache* untuk kueri umum, serta *bidirectional auto-fallback* Cloud <-> Local AI (mengatasi timeout 30 dtk) di samping orkestrasi multi-turn Function Calling, 7 tool MCP, memori `AgentFact`, dan navigasi *scroll-aware* `Topbar`/`BottomDock`.
 - **2026-11-18 — v2.2.1 Penghapusan Total Notch, Bilah Atas Plakat Toko & Katalog Produk 3D Nyata:** Menghapus seluruh komponen/konfigurasi notch (`DynamicIslandAgent`), merancang ulang `Topbar` dengan lampu LED & plakat nama toko fisik, serta menghadirkan Katalog Produk 3D bergaya etalase nyata di `ProductsView`, `ProductDetailModal`, dan `PosCashierView`.
 - **2026-11-17 — v2.1.0 Penyempurnaan UX, Multimodal AI Agent, 5 Tema Desain, Foto Produk 1:1 & Android Shortcuts:** Merapikan `AgentView` (Voice STT/TTS, Screen Share, Kontak, Sub-Agent Delegation, Riset Google Search, Ekspor Dokumen), memusatkan Skill/MCP/Cron/Model/Bot di `SettingsView`, menambahkan 5 gaya permukaan + wallpaper kustom, thumbnail produk `1:1` + auto-identifikasi foto, sinkronisasi cuaca GPS, Android `shortcuts.xml`, serta dokumentasi & kredit **Mulky Malikul Dhaher** (`mulkymalikuldhaher@email.com`).

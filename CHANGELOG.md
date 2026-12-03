@@ -6,23 +6,22 @@ Seluruh perubahan penting pada aplikasi **MitaStock** didokumentasikan pada berk
 
 ---
 
-## [Unreleased] — Modernisasi Dependensi & Perbaikan Instalasi
+## [v2.4.0] — 2026-12-03
 
-### Perbaikan
-- **`npm install` Gagal Total (ERESOLVE)**: `esbuild@^0.25` di `devDependencies` tidak pernah diimpor di kode, tetapi pin versi lamanya bentrok dengan *peer dependency* Vite 8 (`^0.27 || ^0.28`) sehingga seluruh instalasi berhenti dengan `ERESOLVE` di mesin tanpa Bun. Paket dihapus; `npm install`, `bun install`, dan `pnpm install` kini berhasil bersih.
-- **Peringatan Vite 8 `configLoader: 'native'`**: `vite.config.ts` masih memakai `__dirname` yang tidak didukung *native config loader* mendatang; diganti dengan `import.meta.dirname`.
-
-### Pembersihan
-- Menghapus dependensi yang dideklarasikan tetapi tidak pernah diimpor: `motion` (^12) dan `autoprefixer` (^10). Tailwind CSS v4 sudah menangani *vendor prefix* secara internal sehingga `postcss.config` tidak dibutuhkan.
-
-### Peningkatan Dependensi (terverifikasi `tsc --noEmit`, `vite build`, dan QA preflight 13/13)
-- **lucide-react 0.546 → 1.82.0** (mayor), **dotenv 17 → 18.0.10** (mayor).
-- **vite 8.3 → 8.4.0**, **@vitejs/plugin-react 6.2.1 → 6.3.0**, **@tailwindcss/vite 4.3.5**, **tailwindcss 4.3.5**, **tsx 4.23.15**.
-- **firebase 13.3 → 13.4.0**, **@google/genai 3.0.0 → 3.6.1**, **react/react-dom 19.3.1**.
-- **@types/node 22 → 26**, **@types/react 19.3.3**.
-
-### Catatan Migrasi
-- **Express tetap pada jalur 4.x yang masih dipelihara**: migrasi ke Express 5 mengubah sintaks rute (`app.all('/api/*')` dan `app.get('*')` wajib menjadi *named wildcard* `*splat`). Perubahan tersebut menyentuh `server.ts` (~2.700 baris) dan harus direview utuh, sehingga sengaja dipisahkan dari rilis pemeliharaan ini agar `npm install` yang rusak bisa diperbaiki lebih dulu tanpa risiko regresi routing.
+### Suite Keuangan Terpadu (Maybe Finance Upgrade) & Kesiapan Rilis APK Android
+- **Mesin Analitik Arus Kas, Neraca & Aturan Otomatis (`financeAnalytics.ts`, `types/index.ts`, `storage.ts`)**:
+  - Menambahkan model `FinanceAccount`, `MonthlyBudget`, `FinanceRule`, serta atribut `accountId`, `tags`, dan `paymentMethod` pada catatan `Expense`.
+  - Mengimplementasikan kalkulator **Cashflow Sankey** (`buildCashflowSankeyData`), **Neraca Aset & Kewajiban / Net Worth** (`buildStoreBalanceSheet`), mesin pencocokan aturan otomatis (`applyFinanceRulesToExpense`, `doesRuleMatchExpense`), serta parser CSV toleran format rupiah & tanggal lokal (`parseCsvTransactions`, `parseFlexibleAmount`, `parseFlexibleDate`).
+  - Menambahkan mutasi batch catatan pengeluaran (`bulkUpdateExpenses`, `bulkDeleteExpenses`), impor CSV (`importExpensesBatch`), pencatatan aturan otomatis saat entri/impor baru, serta penyertaan akun/anggaran/aturan ke ekspor & restore JSON penuh.
+- **Visualisasi Keuangan Baru (`CashflowSankeyChart.tsx`, `BalanceSheetPanel.tsx`, `BudgetDonutChart.tsx`, `MonthlyBudgetPanel.tsx`, `FinanceRulesPanel.tsx`, `ExpenseCsvImportModal.tsx`)**:
+  - **AnalyticsView (`Arus Kas & Neraca`)**: Tab khusus diagram aliran dana SVG interaktif (Cashflow Sankey) beserta tombol **Pasang ke Beranda**, serta panel **Neraca Aset & Kewajiban**.
+  - **ReportsView (`Buku Kas & Transaksi`, `Anggaran Bulanan`, `Aturan Otomatis`)**: Ringkasan *hairline* 3 kolom, filter pencarian/tipe/kategori/akun, seleksi multi-baris dengan **Floating Dark Bulk Action Bar**, diagram **Donut Anggaran Bulanan**, editor **Aturan Otomatis**, dan modal **Impor Mutasi CSV** dilengkapi tombol unduh template CSV.
+  - **DashboardView (`Finance Pulse` & `cashflow-sankey`)**: Widget 3-kolom **Finance Pulse** (*Kekayaan Bersih*, *Arus Kas Bulan Ini*, *Serapan Anggaran*) dan rendering widget `cashflow-sankey` langsung di Beranda.
+- **Integrasi AI Agent, Built-in SLM & Ekspor Excel 21-Sheet (`agentHarness.ts`, `builtinSmallLlm.ts`, `ragEngine.ts`, `export.ts`)**:
+  - Menambahkan `financeSummary` ke `getStoreSnapshot()`, dukungan aksi agen **`ADD_FINANCE_ACCOUNT`** dan **`RUN_FINANCE_RULES`**, serta jawaban offline Net Worth/Cashflow/Budget pada `builtinSmallLlm.ts` dan `ragEngine.ts`.
+  - Memperluas ekspor Excel `.xlsx` menjadi **21 sheet** dengan menyematkan ringkasan *Net Worth* di `00_Ringkasan_Toko` serta menambahkan sheet `Neraca_Akun`, `Anggaran_Bulanan`, dan `Aturan_Otomatis`.
+- **Kesiapan Build & Signing Rilis APK Android (`android/app/build.gradle`, `android/keystore.properties.example`, `scripts/prepare-android-release.mjs`, `.github/workflows/android-release.yml`)**:
+  - Memperbarui versi aplikasi & server ke **`2.4.0`** (`versionCode: 240`), menambahkan konfigurasi `signingConfigs.release` berbasis `android/keystore.properties` atau variabel lingkungan `MITASTOCK_KEYSTORE_*` (dengan fallback debug-signed APK siap instalasi bila keystore belum diisi), pengecualian file keystore di `.gitignore`, skrip pengecekan `npm run android:prepare`, serta workflow GitHub Actions build APK/AAB otomatis.
 
 ---
 

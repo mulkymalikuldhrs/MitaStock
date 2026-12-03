@@ -4010,7 +4010,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh, onOpenGla
             <div>
               <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                 <Info className="w-4 h-4 text-emerald-600" />
-                <span>Tentang MitaStock · v2.3.0</span>
+                <span>Tentang MitaStock · v2.4.0</span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Aplikasi kasir POS, stok barang, pembukuan, dan AI Agent otonom siap pakai untuk UMKM &amp; toko modern.

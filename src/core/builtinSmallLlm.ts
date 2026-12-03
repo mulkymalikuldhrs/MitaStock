@@ -11,8 +11,9 @@ import {
   StoreNotification,
 } from '../types';
 import { storage } from './storage';
-import { getLocalDateKey } from './dateUtils';
+import { getLocalDateKey, getLocalYearMonthKey } from './dateUtils';
 import { AutonomousActionProposal, storeRAGEngine } from './ragEngine';
+import { buildCashflowSankeyData, buildStoreBalanceSheet } from './financeAnalytics';
 
 export interface BuiltinModelProfile {
   id: BuiltinSmallModelId;
@@ -740,6 +741,97 @@ class BuiltinSmallLlmEngine {
           };
         }
       }
+    }
+
+    // F. Run Automated Financial Rules: "jalankan aturan keuangan" / "rapikan kategori biaya"
+    if (
+      /\b(jalankan|eksekusi|terapkan|rapikan)\s+(semua\s+)?(aturan\s+(keuangan|biaya|otomatis)|kategori\s+biaya)\b/i.test(
+        trimmed
+      )
+    ) {
+      const rules = storage.getFinanceRules().filter((r) => r.enabled);
+      const proposal: AutonomousActionProposal = {
+        actionType: 'RUN_FINANCE_RULES',
+        title: 'Jalankan Aturan Otomatisasi Keuangan',
+        summary: `Evaluasi & kategorikan ulang catatan biaya menggunakan ${rules.length} aturan aktif.`,
+        payload: {},
+        executable: true,
+      };
+      return {
+        reply: `Terdapat **${rules.length} aturan otomatis aktif** untuk merapikan kategori & tag biaya operasional. Klik **Jalankan Sekarang** untuk mengevaluasi seluruh catatan biaya.`,
+        modelId: profile.id,
+        confidence: 0.92,
+        toolsUsed: [`slm:${profile.id}`, 'finance_rules_engine'],
+        proposedAction: proposal,
+        subAgents: [
+          {
+            role: 'Finance Rules Engine',
+            specialty: 'Auto-Kategorisasi',
+            task: 'Menyiapkan evaluasi aturan biaya toko',
+            status: 'completed',
+            finding: `${rules.length} aturan aktif siap dijalankan.`,
+          },
+        ],
+      };
+    }
+
+    // G. Balance Sheet / Net Worth / Cashflow / Budget Offline Intelligence
+    if (
+      /\b(neraca|kekayaan\s*bersih|net\s*worth|aset\s+toko|utang\s+toko|arus\s*kas|cashflow|sankey|anggaran(\s+bulanan)?|budget|plafon)\b/i.test(
+        trimmed
+      )
+    ) {
+      const settings = storage.getSettings();
+      const tz = settings.timezone;
+      const sales = storage.getSales();
+      const purchases = storage.getPurchases();
+      const expenses = storage.getExpenses();
+      const accounts = storage.getFinanceAccounts();
+      const currentYm = getLocalYearMonthKey(new Date(), tz);
+      const budget = storage.getMonthlyBudget(currentYm);
+
+      const bs = buildStoreBalanceSheet({
+        products: storage.getProducts(),
+        sales,
+        purchases,
+        expenses,
+        accounts,
+      });
+      const sankey = buildCashflowSankeyData({
+        sales,
+        expenses,
+        period: 'month',
+        timezone: tz,
+      });
+      const monthSpent = expenses
+        .filter((e) => getLocalYearMonthKey(e.date || e.createdAt, tz) === currentYm)
+        .reduce((sum, e) => sum + e.amount, 0);
+      const allocSum = Object.values(budget.allocations || {}).reduce((a, b) => a + b, 0);
+      const monthTarget = budget.totalTarget > 0 ? budget.totalTarget : allocSum;
+
+      return {
+        reply:
+          `Berikut ringkasan keuangan terpadu **${settings.storeName}** (dihitung lokal real-time):\n\n` +
+          `1. **Neraca & Kekayaan Bersih (Net Worth):** ${bs.netWorth < 0 ? '-' : ''}${formatRp(Math.abs(bs.netWorth))}\n` +
+          `   - Total Aset (Stok + Kas/Bank/QRIS): ${formatRp(bs.totalAssets)}\n` +
+          `   - Total Kewajiban & Draft Faktur: ${formatRp(bs.totalLiabilities)}\n` +
+          `2. **Arus Kas Bulan Ini:** ${sankey.isSurplus ? '+' : '-'}${formatRp(Math.abs(sankey.netCashflow))} (${sankey.isSurplus ? 'Surplus' : 'Defisit'})\n` +
+          `   - Pemasukan Kasir: ${formatRp(sankey.totalIncome)} · HPP Modal: ${formatRp(sankey.totalCOGS)} · Biaya: ${formatRp(sankey.totalExpenses)}\n` +
+          `3. **Anggaran Biaya (${currentYm}):** Terpakai ${formatRp(monthSpent)} ${monthTarget > 0 ? `dari plafon ${formatRp(monthTarget)}` : '(Plafon bulanan belum diatur)'}\n\n` +
+          `Detail interaktif tersedia di **Grafik → Arus Kas & Neraca** dan **Laporan → Anggaran Bulanan**.`,
+        modelId: profile.id,
+        confidence: 0.94,
+        toolsUsed: [`slm:${profile.id}`, 'balance_sheet', 'cashflow_sankey', 'budget_tracker'],
+        subAgents: [
+          {
+            role: 'Financial Controller',
+            specialty: 'Neraca, Cashflow & Anggaran',
+            task: 'Mengagregasi posisi aset, kewajiban, dan anggaran bulan ini',
+            status: 'completed',
+            finding: `Net Worth ${formatRp(bs.netWorth)} · Arus Kas ${sankey.isSurplus ? 'Surplus' : 'Defisit'}.`,
+          },
+        ],
+      };
     }
 
     return null;

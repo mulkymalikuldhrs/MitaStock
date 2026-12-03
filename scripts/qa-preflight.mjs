@@ -123,10 +123,12 @@ check('Android', 'Gradle R8 full mode, splits & resource shrinking', () => {
   assert(appGradle.includes('crunchPngs true'), 'Release crunchPngs must be true');
   assert(appGradle.includes('universalApk true'), 'APK ABI split universalApk missing');
   assert(appGradle.includes('enableSplit = true'), 'AAB bundle split configuration missing');
+  assert(appGradle.includes('signingConfigs'), 'Release signingConfigs missing');
+  readText('android/keystore.properties.example');
 
   const proguard = readText('android/app/proguard-rules.pro');
   assert(proguard.includes('@android.webkit.JavascriptInterface'), 'ProGuard JavascriptInterface rule missing');
-  return 'APK/AAB release shrinking, ABI & bundle splits verified';
+  return 'APK/AAB release shrinking, signing, ABI & bundle splits verified';
 });
 
 check('Android', 'Manifest referenced XML/Values resources & mipmap PNGs', () => {

@@ -937,7 +937,7 @@ function executeBuiltinMcpMethod(
     return {
       result: {
         protocolVersion: '2024-11-05',
-        serverInfo: { name: 'mitastock-core-mcp', version: '2.3.0' },
+        serverInfo: { name: 'mitastock-core-mcp', version: '2.4.0' },
         capabilities: { tools: {} },
       },
     };
@@ -2713,7 +2713,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     service: 'MitaStock Server',
-    version: '2.3.0',
+    version: '2.4.0',
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     timestamp: new Date().toISOString(),
   });

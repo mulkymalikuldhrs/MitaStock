@@ -6,8 +6,9 @@
 import * as XLSX from 'xlsx';
 import { storage } from './storage';
 import { feedbackAudio } from './feedbackAudio';
-import { getLocalDateKey } from './dateUtils';
+import { getLocalDateKey, getLocalYearMonthKey } from './dateUtils';
 import { AppSettings } from '../types';
+import { buildStoreBalanceSheet } from './financeAnalytics';
 
 function formatExportDateInfo(settings: AppSettings): {
   fileStamp: string;
@@ -98,6 +99,14 @@ export class ExportEngine {
       CreatedDate: new Date(),
     };
 
+    const balanceSheet = buildStoreBalanceSheet({
+      products: dump.products,
+      sales: dump.sales,
+      purchases: dump.purchases,
+      expenses: dump.expenses,
+      accounts: dump.financeAccounts || [],
+    });
+
     // 0. Branded Store Cover & Theme Summary Sheet
     const coverRows = [
       { Bagian: 'IDENTITAS TOKO', Keterangan: settings.storeName, Catatan: settings.tagline || '-' },
@@ -113,6 +122,11 @@ export class ExportEngine {
       { Bagian: 'VALUASI MODAL STOK', Keterangan: `Rp ${totalValuation.toLocaleString('id-ID')}`, Catatan: 'Saldo fisik x HPP' },
       { Bagian: 'OMZET TERKUMPUL', Keterangan: `Rp ${totalRevenue.toLocaleString('id-ID')}`, Catatan: `${completedSales.length} transaksi selesai` },
       { Bagian: 'ESTIMASI LABA KOTOR', Keterangan: `Rp ${(totalRevenue - totalCOGS).toLocaleString('id-ID')}`, Catatan: 'Omzet dikurangi HPP' },
+      {
+        Bagian: 'KEKAYAAN BERSIH TOKO (NET WORTH)',
+        Keterangan: `Rp ${balanceSheet.netWorth.toLocaleString('id-ID')}`,
+        Catatan: `Aset Rp ${balanceSheet.totalAssets.toLocaleString('id-ID')} - Utang Rp ${balanceSheet.totalLiabilities.toLocaleString('id-ID')}`,
+      },
     ];
     const wsCover = XLSX.utils.json_to_sheet(coverRows);
     autoFitSheetColumns(wsCover, coverRows);
@@ -372,6 +386,87 @@ export class ExportEngine {
     const wsFacts = XLSX.utils.json_to_sheet(factsData);
     autoFitSheetColumns(wsFacts, factsData);
     XLSX.utils.book_append_sheet(wb, wsFacts, 'AgentFacts');
+
+    // 16. Neraca Kekayaan & Akun Manual Sheet
+    const balanceRows: Record<string, any>[] = [
+      ...balanceSheet.assetGroups.flatMap((grp) =>
+        grp.items.map((it) => ({
+          Klasifikasi: 'ASET',
+          Kelompok: grp.name,
+          Nama_Akun: it.name,
+          Keterangan: it.subtitle || '-',
+          Saldo_Rp: it.balance,
+          Bobot_Persen: `${it.weightPct.toFixed(1)}%`,
+          Sumber: it.isManual ? 'Manual' : 'Otomatis POS/Stok',
+        }))
+      ),
+      ...balanceSheet.liabilityGroups.flatMap((grp) =>
+        grp.items.map((it) => ({
+          Klasifikasi: 'KEWAJIBAN',
+          Kelompok: grp.name,
+          Nama_Akun: it.name,
+          Keterangan: it.subtitle || '-',
+          Saldo_Rp: it.balance,
+          Bobot_Persen: `${it.weightPct.toFixed(1)}%`,
+          Sumber: it.isManual ? 'Manual' : 'Faktur Draft',
+        }))
+      ),
+    ];
+    const wsBalance = XLSX.utils.json_to_sheet(
+      balanceRows.length > 0
+        ? balanceRows
+        : [{ Klasifikasi: 'INFO', Kelompok: '-', Nama_Akun: 'Belum ada data neraca', Keterangan: '-', Saldo_Rp: 0, Bobot_Persen: '0%', Sumber: '-' }]
+    );
+    autoFitSheetColumns(wsBalance, balanceRows);
+    XLSX.utils.book_append_sheet(wb, wsBalance, 'Neraca_Akun');
+
+    // 17. Anggaran Bulanan Sheet
+    const currentYm = getLocalYearMonthKey(new Date(), settings.timezone);
+    const activeBudgets =
+      dump.monthlyBudgets && dump.monthlyBudgets.length > 0
+        ? dump.monthlyBudgets
+        : [storage.getMonthlyBudget(currentYm)];
+    const budgetRows = activeBudgets.flatMap((b) =>
+      Object.entries(b.allocations || {}).map(([cat, target]) => {
+        const spent = dump.expenses
+          .filter(
+            (e) =>
+              getLocalYearMonthKey(e.date || e.createdAt, settings.timezone) === b.monthKey &&
+              e.category === cat
+          )
+          .reduce((s, e) => s + e.amount, 0);
+        return {
+          Bulan: b.monthKey,
+          Plafon_Total_Bulan: b.totalTarget,
+          Kategori: cat,
+          Alokasi_Kategori: target,
+          Realisasi_Terpakai: spent,
+          Sisa_Anggaran: target - spent,
+        };
+      })
+    );
+    const wsBudgets = XLSX.utils.json_to_sheet(budgetRows);
+    autoFitSheetColumns(wsBudgets, budgetRows);
+    XLSX.utils.book_append_sheet(wb, wsBudgets, 'Anggaran_Bulanan');
+
+    // 18. Aturan Otomatisasi Keuangan Sheet
+    const ruleRows = (dump.financeRules || []).map((r) => ({
+      ID: r.id,
+      Nama_Aturan: r.name,
+      Aktif: r.enabled ? 'Ya' : 'Tidak',
+      Mode_Pencocokan: r.matchMode,
+      Jumlah_Kondisi: r.conditions.length,
+      Jumlah_Aksi: r.actions.length,
+      Total_Diterapkan: r.matchCount || 0,
+      Terakhir_Dijalankan: r.lastRunAt || '-',
+    }));
+    const wsRules = XLSX.utils.json_to_sheet(
+      ruleRows.length > 0
+        ? ruleRows
+        : [{ ID: '-', Nama_Aturan: 'Belum ada aturan', Aktif: '-', Mode_Pencocokan: '-', Jumlah_Kondisi: 0, Jumlah_Aksi: 0, Total_Diterapkan: 0, Terakhir_Dijalankan: '-' }]
+    );
+    autoFitSheetColumns(wsRules, ruleRows);
+    XLSX.utils.book_append_sheet(wb, wsRules, 'Aturan_Otomatis');
 
     // Dynamic filename tied to active store name & configured date/time stamp
     const storeSlug = makeSafeStoreSlug(settings.storeName || settings.appName);

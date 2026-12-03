@@ -27,14 +27,18 @@ import {
   ExternalLink,
   RotateCcw,
   GripVertical,
+  Scale,
+  PieChart,
 } from 'lucide-react';
 import { storage, DEFAULT_DASHBOARD_WIDGETS } from '../core/storage';
 import { useTheme } from '../core/useTheme';
 import { ExportEngine } from '../core/export';
 import { habitEngine } from '../core/habitEngine';
 import { feedbackAudio } from '../core/feedbackAudio';
-import { getLocalDateKey, isSafeHttpUrl } from '../core/dateUtils';
+import { getLocalDateKey, getLocalYearMonthKey, isSafeHttpUrl } from '../core/dateUtils';
 import { DashboardWidgetConfig, WidgetShape, WidgetSize } from '../types';
+import { buildCashflowSankeyData, buildStoreBalanceSheet } from '../core/financeAnalytics';
+import { CashflowSankeyChart } from '../components/CashflowSankeyChart';
 
 interface DashboardViewProps {
   onNavigate: (tab: any) => void;
@@ -228,6 +232,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
     return out;
   }, [sales, tz]);
+
+  // Maybe Finance Pulse metrics (Net Worth + Month Cashflow + Monthly Budget)
+  const financePulse = useMemo(() => {
+    const purchases = storage.getPurchases();
+    const expenses = storage.getExpenses();
+    const financeAccounts = storage.getFinanceAccounts();
+    const currentYm = getLocalYearMonthKey(new Date(), tz);
+    const monthBudget = storage.getMonthlyBudget(currentYm);
+
+    const balanceSheet = buildStoreBalanceSheet({
+      products,
+      sales,
+      purchases,
+      expenses,
+      accounts: financeAccounts,
+    });
+    const sankeyMonth = buildCashflowSankeyData({
+      sales,
+      expenses,
+      period: 'month',
+      timezone: tz,
+    });
+
+    const monthSpent = expenses
+      .filter((e) => getLocalYearMonthKey(e.date || e.createdAt, tz) === currentYm)
+      .reduce((sum, e) => sum + e.amount, 0);
+    const allocatedSum = Object.values(monthBudget.allocations || {}).reduce((a, b) => a + b, 0);
+    const monthTarget = monthBudget.totalTarget > 0 ? monthBudget.totalTarget : allocatedSum;
+
+    return {
+      netWorth: balanceSheet.netWorth,
+      totalAssets: balanceSheet.totalAssets,
+      totalLiabilities: balanceSheet.totalLiabilities,
+      monthNetCashflow: sankeyMonth.netCashflow,
+      monthIsSurplus: sankeyMonth.isSurplus,
+      monthIncome: sankeyMonth.totalIncome,
+      monthSpent,
+      monthTarget,
+      rulesCount: storage.getFinanceRules().filter((r) => r.enabled).length,
+    };
+  }, [products, sales, tz, refreshTrigger]);
 
   const visibleWidgets = widgets.filter((w) => w.enabled);
 
@@ -587,6 +632,118 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             );
           }
 
+          if (widget.kind === 'finance-pulse') {
+            const budgetPct =
+              financePulse.monthTarget > 0
+                ? Math.min(100, (financePulse.monthSpent / financePulse.monthTarget) * 100)
+                : 0;
+            const overBudget =
+              financePulse.monthTarget > 0 && financePulse.monthSpent > financePulse.monthTarget;
+
+            return (
+              <div key={widget.id} className={`${spanClass} glass-card p-4 sm:p-5 ${radiusClass}`}>
+                <div className="grid grid-cols-1 md:grid-cols-3 md:divide-x divide-y md:divide-y-0 divide-slate-200/70 dark:divide-slate-800/70">
+                  {/* Column 1: Net Worth */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      feedbackAudio.playTap();
+                      onNavigate('analytics');
+                    }}
+                    className="pb-3 md:pb-0 md:pr-5 text-left group cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-medium flex items-center gap-1.5">
+                        <Scale className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Kekayaan Bersih Toko</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                    <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                      {financePulse.netWorth < 0 ? '-' : ''}Rp{' '}
+                      {Math.abs(financePulse.netWorth).toLocaleString('id-ID')}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                      Aset Rp {financePulse.totalAssets.toLocaleString('id-ID')} · Utang Rp{' '}
+                      {financePulse.totalLiabilities.toLocaleString('id-ID')}
+                    </div>
+                  </button>
+
+                  {/* Column 2: Month Cashflow */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      feedbackAudio.playTap();
+                      onNavigate('analytics');
+                    }}
+                    className="py-3 md:py-0 md:px-5 text-left group cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-medium">Arus Kas Bersih Bulan Ini</span>
+                      <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                    <div
+                      className={`text-lg font-bold font-mono tabular-nums mt-1 ${
+                        financePulse.monthIsSurplus
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {financePulse.monthIsSurplus ? '+' : '-'}Rp{' '}
+                      {Math.abs(financePulse.monthNetCashflow).toLocaleString('id-ID')}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                      Dari omzet Rp {financePulse.monthIncome.toLocaleString('id-ID')} (Sankey)
+                    </div>
+                  </button>
+
+                  {/* Column 3: Monthly Budget Realization */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      feedbackAudio.playTap();
+                      onNavigate('reports');
+                    }}
+                    className="pt-3 md:pt-0 md:pl-5 text-left group cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-medium flex items-center gap-1.5">
+                        <PieChart className="w-3.5 h-3.5 text-sky-600" />
+                        <span>Anggaran Biaya Bulan Ini</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2 mt-1">
+                      <span
+                        className={`text-lg font-bold font-mono tabular-nums ${
+                          overBudget
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        Rp {financePulse.monthSpent.toLocaleString('id-ID')}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        {financePulse.monthTarget > 0
+                          ? `/ Rp ${financePulse.monthTarget.toLocaleString('id-ID')}`
+                          : `${financePulse.rulesCount} aturan aktif`}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden mt-1.5">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${financePulse.monthTarget > 0 ? budgetPct : financePulse.monthSpent > 0 ? 18 : 0}%`,
+                          backgroundColor: overBudget ? '#e11d48' : 'var(--primary-color)',
+                        }}
+                      />
+                    </div>
+                  </button>
+                </div>
+              </div>
+            );
+          }
+
           if (widget.kind === 'low-stock') {
             return (
               <div key={widget.id} className={`${spanClass} glass-card p-5 ${radiusClass} space-y-3`}>
@@ -873,7 +1030,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </button>
                 </div>
 
-                {widget.chartConfig?.mode === 'product-compare' && productCompareRows.length > 0 ? (
+                {widget.chartConfig?.mode === 'cashflow-sankey' ? (
+                  <CashflowSankeyChart
+                    compact
+                    data={buildCashflowSankeyData({
+                      sales,
+                      expenses: storage.getExpenses(),
+                      period: 'month',
+                      timezone: settings.timezone,
+                    })}
+                  />
+                ) : widget.chartConfig?.mode === 'product-compare' && productCompareRows.length > 0 ? (
                   <div className="skeuo-well p-3 rounded-xl space-y-2.5 text-xs">
                     {productCompareRows.map((row) => {
                       const barPct =

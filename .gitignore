@@ -5,5 +5,12 @@ coverage/
 .DS_Store
 *.log
 .env*
+env.sh
 !.env.example
 mitastock_workspace_db/
+android/keystore.properties
+android/.gradle/
+android/build/
+android/app/build/
+*.jks
+*.keystore

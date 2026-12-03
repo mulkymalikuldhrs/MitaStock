@@ -1,0 +1,74 @@
+name: Build Android Release APK & AAB
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  android-release:
+    name: Build MitaStock Release APK & AAB
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Dependencies & Run QA Preflight
+        run: |
+          npm ci
+          npm run release:check
+          npm run android:sync
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Decode Optional Production Keystore
+        if: ${{ secrets.MITASTOCK_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.MITASTOCK_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.MITASTOCK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MITASTOCK_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.MITASTOCK_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > android/mitastock-release.jks
+          cat <<EOF > android/keystore.properties
+          storeFile=mitastock-release.jks
+          storePassword=${KEYSTORE_PASS}
+          keyAlias=${KEY_ALIAS:-mitastock}
+          keyPassword=${KEY_PASS}
+          EOF
+
+      - name: Build Release APK (Universal + Split ABI) & AAB
+        working-directory: android
+        run: gradle assembleRelease bundleRelease --no-daemon
+
+      - name: Upload Release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: MitaStock-Android-Release-APKs
+          path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Upload Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: MitaStock-Android-Release-AAB
+          path: android/app/build/outputs/bundle/release/*.aab

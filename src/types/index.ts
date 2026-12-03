@@ -152,11 +152,67 @@ export interface Payment {
 
 export interface Expense {
   id: string;
-  category: string; // Listrik, Sewa, Gaji, Logistik, Lain-lain
+  category: string; // Listrik & Utilitas, Sewa Tempat, Gaji Karyawan, Transportasi & BBM, Perlengkapan Toko, Lain-lain
   amount: number;
   description: string;
   date: string;
+  tags?: string[];
+  paymentMethod?: string;
+  accountId?: string;
   createdAt: string;
+}
+
+export type FinanceAccountClassification = 'asset' | 'liability';
+export type FinanceAccountGroup = 'cash' | 'bank' | 'qris' | 'receivable' | 'debt' | 'other';
+
+export interface FinanceAccount {
+  id: string;
+  name: string;
+  institution?: string;
+  classification: FinanceAccountClassification;
+  group: FinanceAccountGroup;
+  balance: number;
+  notes?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface MonthlyBudget {
+  monthKey: string; // YYYY-MM
+  totalTarget: number;
+  allocations: Record<string, number>;
+  updatedAt: string;
+}
+
+export type FinanceRuleConditionField = 'description' | 'category' | 'amount' | 'paymentMethod';
+export type FinanceRuleConditionOperator = 'contains' | 'equals' | 'gt' | 'lt';
+
+export interface FinanceRuleCondition {
+  id: string;
+  field: FinanceRuleConditionField;
+  operator: FinanceRuleConditionOperator;
+  value: string;
+}
+
+export type FinanceRuleActionType = 'set_category' | 'add_tag' | 'append_note' | 'create_restock_task';
+
+export interface FinanceRuleAction {
+  id: string;
+  type: FinanceRuleActionType;
+  value: string;
+}
+
+export interface FinanceRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  matchMode: 'all' | 'any';
+  conditions: FinanceRuleCondition[];
+  actions: FinanceRuleAction[];
+  matchCount: number;
+  lastRunAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AuditEvent {
@@ -593,6 +649,7 @@ export type WidgetSize = 'compact' | 'wide' | 'full';
 export type WidgetShape = 'classic' | 'soft' | 'sharp';
 export type DashboardWidgetKind =
   | 'kpi'
+  | 'finance-pulse'
   | 'weather-habit'
   | 'low-stock'
   | 'recommendations'
@@ -609,7 +666,7 @@ export interface DashboardWidgetConfig {
   shape: WidgetShape;
   order: number;
   chartConfig?: {
-    mode: 'product-compare' | 'period-compare' | 'revenue-trend';
+    mode: 'product-compare' | 'period-compare' | 'revenue-trend' | 'cashflow-sankey';
     productIds?: string[];
     periodUnit?: 'day' | 'week' | 'month' | 'year';
   };
@@ -706,6 +763,9 @@ export interface DatabaseDump {
   customers: Customer[];
   payments: Payment[];
   expenses: Expense[];
+  financeAccounts?: FinanceAccount[];
+  monthlyBudgets?: MonthlyBudget[];
+  financeRules?: FinanceRule[];
   auditLogs: AuditEvent[];
   agentMemories: AgentMemory[];
   agentFacts?: AgentFact[];
